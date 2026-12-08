@@ -764,37 +764,54 @@ def staff_dashboard(request):
     holiday_description = calendar_override.description if (calendar_override and calendar_override.description) else ""
 
     if not is_today_holiday:
-        # Fetch approved alternate substitution requests where current staff is substitute for today
-        approved_substitutions = list(ClassSubstitutionRequest.objects.filter(
-            substitute=staff,
-            date=today_date_obj,
-            status='Approved'
-        ).select_related('subject', 'requester'))
+        from .models import SemesterSetting
+        from .utils import filter_active_timetable_qs
+        disabled_sems = SemesterSetting.get_disabled_semesters()
 
-        # Fetch approved hour swap requests for today
+        # Fetch approved alternate substitution requests where current staff is substitute for today
+        approved_substitutions = [
+            sub for sub in ClassSubstitutionRequest.objects.filter(
+                substitute=staff,
+                date=today_date_obj,
+                status='Approved'
+            ).select_related('subject', 'requester')
+            if not sub.subject or sub.subject.semester not in disabled_sems
+        ]
+
+        # Fetch approved hour swap requests for today (temporary date-specific swaps only; permanent swaps update Timetable directly)
         approved_swaps_requested = list(StaffHourSwapRequest.objects.filter(
             requester=staff,
             requester_date=today_date_obj,
+            swap_type='temporary',
             status='Approved'
         ).select_related('target_staff', 'requester_subject', 'target_subject'))
 
         approved_swaps_received = list(StaffHourSwapRequest.objects.filter(
             target_staff=staff,
             target_date=today_date_obj,
+            swap_type='temporary',
             status='Approved'
         ).select_related('requester', 'requester_subject', 'target_subject'))
 
-        approved_swaps_taking_today = list(StaffHourSwapRequest.objects.filter(
-            requester=staff,
-            target_date=today_date_obj,
-            status='Approved'
-        ).select_related('target_staff', 'target_subject'))
+        approved_swaps_taking_today = [
+            hs for hs in StaffHourSwapRequest.objects.filter(
+                requester=staff,
+                target_date=today_date_obj,
+                swap_type='temporary',
+                status='Approved'
+            ).select_related('target_staff', 'target_subject')
+            if not hs.target_subject or hs.target_subject.semester not in disabled_sems
+        ]
 
-        approved_swaps_giving_today = list(StaffHourSwapRequest.objects.filter(
-            target_staff=staff,
-            requester_date=today_date_obj,
-            status='Approved'
-        ).select_related('requester', 'requester_subject'))
+        approved_swaps_giving_today = [
+            hs for hs in StaffHourSwapRequest.objects.filter(
+                target_staff=staff,
+                requester_date=today_date_obj,
+                swap_type='temporary',
+                status='Approved'
+            ).select_related('requester', 'requester_subject')
+            if not hs.requester_subject or hs.requester_subject.semester not in disabled_sems
+        ]
 
         # Periods where current staff handed off their class to an alternate or swapped out for today (approved)
         handed_off_periods = set(ClassSubstitutionRequest.objects.filter(
@@ -823,18 +840,24 @@ def staff_dashboard(request):
             asst_lab_short_names = list(asst_labs.values_list('short_name', flat=True))
             all_asst_names = [n for n in (asst_lab_names + asst_lab_short_names) if n]
 
-            ic_entries = list(Timetable.objects.filter(
-                Q(staff=staff) | Q(subject__staff=staff) | Q(subject__staff_batch_b=staff),
-                day=today_weekday
+            ic_entries = list(filter_active_timetable_qs(
+                Timetable.objects.filter(
+                    Q(staff=staff) | Q(subject__staff=staff) | Q(subject__staff_batch_b=staff),
+                    day=today_weekday
+                ),
+                target_date=today_date_obj,
             ).select_related('subject', 'subject__lab', 'subject__lab__assistant_staff'))
             
-            asst_entries = list(Timetable.objects.filter(
-                Q(subject__subject_type='Lab', subject__assistant_staff=staff) |
-                Q(subject__subject_type='Lab', subject__assistant_staff_batch_b=staff) |
-                Q(subject__subject_type='Lab', subject__lab__assistant_staff=staff) |
-                Q(subject__subject_type='Lab', subject__lab_id__in=asst_lab_ids) |
-                Q(subject__subject_type='Lab', subject__location_name__in=all_asst_names),
-                day=today_weekday
+            asst_entries = list(filter_active_timetable_qs(
+                Timetable.objects.filter(
+                    Q(subject__subject_type='Lab', subject__assistant_staff=staff) |
+                    Q(subject__subject_type='Lab', subject__assistant_staff_batch_b=staff) |
+                    Q(subject__subject_type='Lab', subject__lab__assistant_staff=staff) |
+                    Q(subject__subject_type='Lab', subject__lab_id__in=asst_lab_ids) |
+                    Q(subject__subject_type='Lab', subject__location_name__in=all_asst_names),
+                    day=today_weekday
+                ),
+                target_date=today_date_obj,
             ).select_related('subject', 'subject__staff', 'subject__staff_batch_b', 'subject__assistant_staff', 'subject__assistant_staff_batch_b', 'subject__lab', 'subject__lab__assistant_staff'))
             
             ic_ids = {e.id for e in ic_entries}
@@ -1888,11 +1911,14 @@ def student_detail(request, roll_number):
     from students.models import (
         PersonalInfo, AcademicHistory, DiplomaDetails, UGDetails, PGDetails, 
         PhDDetails, ScholarshipInfo, StudentDocuments, BankDetails, OtherDetails,
-        StudentGPA, SportsTeamAllocation
+        StudentGPA, SportsTeam, SportsTeamAllocation, StudentNPTELCertificate
     )
 
     from students.views import get_profile_completion_data
     _comp = get_profile_completion_data(student)
+    SportsTeam.ensure_defaults()
+    sports_allocation = SportsTeamAllocation.objects.filter(student=student).order_by('-academic_year').first()
+    sports_team_obj = sports_allocation.get_team_obj() if sports_allocation else student.get_sports_team_obj()
 
     context = {
         'student': student,
@@ -1909,7 +1935,9 @@ def student_detail(request, roll_number):
         'other_details': get_or_none(OtherDetails, student=student),
         'profile_completion_percentage': _comp['percentage'],
         'profile_missing_fields': _comp['missing_fields'],
-        'sports_allocation': SportsTeamAllocation.objects.filter(student=student).order_by('-academic_year').first(),
+        'sports_allocation': sports_allocation,
+        'sports_team_obj': sports_team_obj,
+        'nptel_certificates': StudentNPTELCertificate.objects.filter(student=student),
     }
 
     return render(request, 'staff/stud_detail.html', context)
@@ -2196,9 +2224,15 @@ def hod_live_class_visualisation(request):
     class_mappings = list(ClassMapping.objects.all().order_by('semester', 'class_name'))
     labs = list(Lab.objects.all().select_related('staff').order_by('name'))
 
-    timetable_today = list(Timetable.objects.filter(day=day_name).select_related('subject', 'subject__staff', 'subject__staff_batch_b', 'staff'))
+    from .utils import filter_active_timetable_qs
+    today_date_val = now.date()
+    active_tt_qs = filter_active_timetable_qs(
+        Timetable.objects.all(),
+        target_date=today_date_val,
+    ).select_related('subject', 'subject__staff', 'subject__staff_batch_b', 'staff')
+    timetable_today = list(active_tt_qs.filter(day=day_name))
     if not timetable_today:
-        timetable_today = list(Timetable.objects.all().select_related('subject', 'subject__staff', 'subject__staff_batch_b', 'staff'))
+        timetable_today = list(active_tt_qs)
 
     period_map = {p: [] for p in range(1, 8)}
     for entry in timetable_today:
@@ -2530,9 +2564,10 @@ def manage_attendance(request, subject_id):
         status='Approved'
     ).first()
 
-    # Check for Hour Swap
+    # Check for Hour Swap (temporary date-specific swaps; permanent swaps live directly in Timetable)
     if period:
         hour_swap_req = StaffHourSwapRequest.objects.filter(
+            swap_type='temporary',
             status='Approved'
         ).filter(
             Q(target_staff=current_staff, requester_date=date_obj, requester_period=period, requester_subject=subject) |
@@ -2540,6 +2575,7 @@ def manage_attendance(request, subject_id):
         ).first()
     else:
         hour_swap_req = StaffHourSwapRequest.objects.filter(
+            swap_type='temporary',
             status='Approved'
         ).filter(
             Q(target_staff=current_staff, requester_date=date_obj, requester_subject=subject) |
@@ -2570,7 +2606,11 @@ def manage_attendance(request, subject_id):
     formatted_date = date_obj.strftime('%Y-%m-%d')
     day_name = effective_day_name
 
-    tt_entries = Timetable.objects.filter(subject=subject, day=day_name).order_by('period')
+    from .utils import filter_active_timetable_qs
+    tt_entries = filter_active_timetable_qs(
+        Timetable.objects.filter(subject=subject, day=day_name),
+        target_date=date_obj,
+    ).order_by('period')
 
     # Determine batch selection
     selected_batch = request.GET.get('batch') or request.POST.get('batch') or ''
@@ -2612,9 +2652,11 @@ def manage_attendance(request, subject_id):
     else:
         students = all_sem_students
 
-    # Determine if read-only
+    # Determine if read-only (including Academic Calendar Holidays)
     is_readonly = False
-    if current_staff.is_staff_admin and subject.staff != current_staff and subject.staff_batch_b != current_staff and not is_substitute:
+    if is_calendar_holiday:
+        is_readonly = True
+    elif current_staff.is_staff_admin and subject.staff != current_staff and subject.staff_batch_b != current_staff and not is_substitute:
         is_readonly = True
 
     # --- POST Handler (Saving Attendance / Holiday Marking) ---
@@ -2628,6 +2670,11 @@ def manage_attendance(request, subject_id):
         upcoming_reason = f"Attendance cannot be marked for future date ({date_obj.strftime('%d-%b-%Y')})."
 
     if request.method == 'POST':
+        if is_calendar_holiday:
+            hol_label = calendar_override.title if (calendar_override and calendar_override.title) else "Academic Calendar Holiday"
+            messages.error(request, f"Attendance cannot be marked on {date_obj.strftime('%d-%b-%Y')}: Declared as Holiday in Academic Calendar ({hol_label}).")
+            return redirect(request.path + f"?date={formatted_date}")
+
         if is_readonly or is_upcoming:
              reason = upcoming_reason if is_upcoming else "Read-only access: Cannot save attendance."
              messages.error(request, reason)
@@ -2647,9 +2694,16 @@ def manage_attendance(request, subject_id):
             messages.error(request, f"Attendance cannot be marked for future date ({save_date.strftime('%d-%b-%Y')}).")
             return redirect(request.path + f"?date={save_date.strftime('%Y-%m-%d')}")
 
-        # VALIDATION: Check Timetable (using effective day order)
-        save_eff_day, _, _, _ = get_effective_day_order(save_date)
-        has_timetable = Timetable.objects.filter(semester=subject.semester, subject=subject, day=save_eff_day).exists()
+        # VALIDATION: Block Academic Calendar Holidays & check Timetable (using effective day order)
+        save_eff_day, is_save_cal_holiday, _, save_cal_override = get_effective_day_order(save_date)
+        if is_save_cal_holiday:
+            hol_label = save_cal_override.title if (save_cal_override and save_cal_override.title) else "Academic Calendar Holiday"
+            messages.error(request, f"Attendance cannot be marked on {save_date.strftime('%d-%b-%Y')}: Declared as Holiday in Academic Calendar ({hol_label}).")
+            return redirect(request.path + f"?date={save_date.strftime('%Y-%m-%d')}")
+        has_timetable = filter_active_timetable_qs(
+            Timetable.objects.filter(semester=subject.semester, subject=subject, day=save_eff_day),
+            target_date=save_date,
+        ).exists()
         
         is_extra_class = request.POST.get('is_extra_class')
         
@@ -2926,57 +2980,368 @@ def manage_attendance(request, subject_id):
 
 def academic_calendar_console(request):
     """
-    Console for HOD / Staff to manage Academic Calendar Overrides
-    (Govt Holidays, Institute Holidays, Working Saturdays with Day Orders).
+    Academic Calendar Console for HOD / Staff:
+    Manage full semester schedules, holidays/vacations (single or date range),
+    custom Day Orders (e.g. Working Saturday - Monday Order), cumulative Working Day #
+    tracking matching institutional Academic Calendar format, CSV import/export, and
+    automatic StudentAttendance Holiday synchronization.
     """
     if 'staff_id' not in request.session:
         return redirect('staffs:stafflogin')
 
-    from .models import AcademicCalendarOverride
+    import csv
     import datetime
+    import io
+    from django.core.paginator import Paginator
+    from django.db.models import Q
+    from django.http import HttpResponse
+    from django.urls import reverse
+    from .models import AcademicCalendarOverride
+    from .utils import (
+        compute_academic_calendar_rows,
+        get_calendar_holiday_dates,
+        resolve_academic_year,
+        sync_calendar_holiday_attendance,
+    )
+    from students.models import StudentAttendance
 
     current_staff = get_object_or_404(Staff, staff_id=request.session['staff_id'])
 
+    def _parse_date_flex(val):
+        if not val:
+            return None
+        val = val.strip()
+        for fmt in ('%Y-%m-%d', '%d-%m-%Y', '%d/%m/%Y'):
+            try:
+                return datetime.datetime.strptime(val, fmt).date()
+            except ValueError:
+                continue
+        return None
+
     if request.method == 'POST':
-        action = request.POST.get('action')
+        action = request.POST.get('action', '').strip()
 
         if action == 'add_override':
-            date_str = request.POST.get('override_date')
-            day_type = request.POST.get('day_type')
-            day_order = request.POST.get('day_order', '')
+            date_str = request.POST.get('override_date', '').strip()
+            end_str = request.POST.get('end_date', '').strip()
+            day_type = request.POST.get('day_type', 'Holiday').strip()
+            day_order = request.POST.get('day_order', '').strip()
             title = request.POST.get('title', '').strip()
             description = request.POST.get('description', '').strip()
+            ay = request.POST.get('academic_year', '').strip() or resolve_academic_year()
+            sem_type = request.POST.get('semester_type', 'All').strip() or 'All'
+            sync_att = request.POST.get('sync_attendance', 'true') in ('true', 'on', '1')
 
-            if not date_str or not title:
-                messages.error(request, "Date and Title are required.")
+            start_d = _parse_date_flex(date_str)
+            end_d = _parse_date_flex(end_str) if end_str else start_d
+
+            if not start_d:
+                messages.error(request, "Please select a valid Start Date.")
+            elif day_type == 'Holiday' and not title:
+                messages.error(request, "Please enter a Holiday / Occasion title.")
+            else:
+                if end_d < start_d:
+                    end_d = start_d
+                span_days = (end_d - start_d).days + 1
+                if span_days > 180:
+                    messages.error(request, "Date range cannot exceed 180 days per entry.")
+                else:
+                    saved_dates = []
+                    cur = start_d
+                    while cur <= end_d:
+                        AcademicCalendarOverride.objects.update_or_create(
+                            date=cur,
+                            defaults={
+                                'day_type': day_type,
+                                'day_order': day_order if (day_type == 'WorkingDay' and day_order) else None,
+                                'title': title,
+                                'description': description,
+                                'academic_year': ay,
+                                'semester_type': sem_type,
+                            }
+                        )
+                        saved_dates.append(cur)
+                        cur += datetime.timedelta(days=1)
+
+                    if day_type == 'Holiday':
+                        upd, crt = sync_calendar_holiday_attendance(saved_dates, mark_scheduled_slots=sync_att)
+                        msg = f"Declared Holiday for {len(saved_dates)} day(s) ({title})."
+                        if upd or crt:
+                            msg += f" Marked {upd} existing and {crt} scheduled attendance record(s) as Holiday."
+                        messages.success(request, msg)
+                    else:
+                        messages.success(
+                            request,
+                            f"Saved Working Day schedule for {len(saved_dates)} day(s) ({title or 'Instructional Day'})."
+                        )
+
+        elif action == 'generate_semester':
+            start_d = _parse_date_flex(request.POST.get('gen_start_date', ''))
+            end_d = _parse_date_flex(request.POST.get('gen_end_date', ''))
+            ay = request.POST.get('gen_academic_year', '').strip() or resolve_academic_year()
+            sem_type = request.POST.get('gen_semester_type', 'Even').strip() or 'Even'
+            comm_title = request.POST.get('commencement_title', '').strip() or f"Commencement of {sem_type} Semester"
+            auto_sun = request.POST.get('auto_sunday') in ('true', 'on', '1')
+            auto_sat = request.POST.get('auto_saturday') in ('true', 'on', '1')
+            overwrite = request.POST.get('overwrite_existing') in ('true', 'on', '1')
+
+            if not start_d or not end_d or end_d < start_d:
+                messages.error(request, "Please select a valid Start Date and End Date.")
+            elif (end_d - start_d).days > 240:
+                messages.error(request, "Semester generation range cannot exceed 240 days.")
+            else:
+                created_or_updated = 0
+                holiday_dates_gen = []
+                cur = start_d
+                while cur <= end_d:
+                    wd = cur.weekday()
+                    is_wknd_holiday = (wd == 6 and auto_sun) or (wd == 5 and auto_sat)
+                    d_type = 'Holiday' if is_wknd_holiday else 'WorkingDay'
+                    d_title = 'Holiday' if is_wknd_holiday else (comm_title if cur == start_d else '')
+
+                    exists = AcademicCalendarOverride.objects.filter(date=cur).exists()
+                    if not exists or overwrite:
+                        AcademicCalendarOverride.objects.update_or_create(
+                            date=cur,
+                            defaults={
+                                'day_type': d_type,
+                                'day_order': None,
+                                'title': d_title,
+                                'description': '',
+                                'academic_year': ay,
+                                'semester_type': sem_type,
+                            }
+                        )
+                        created_or_updated += 1
+                        if d_type == 'Holiday':
+                            holiday_dates_gen.append(cur)
+                    cur += datetime.timedelta(days=1)
+
+                upd = 0
+                if holiday_dates_gen:
+                    upd, _ = sync_calendar_holiday_attendance(holiday_dates_gen, mark_scheduled_slots=False)
+                messages.success(
+                    request,
+                    f"Generated {created_or_updated} calendar entries ({start_d.strftime('%d-%m-%Y')} to {end_d.strftime('%d-%m-%Y')})."
+                    + (f" Synced {upd} attendance record(s) on holidays." if upd else "")
+                )
+
+        elif action == 'quick_edit':
+            entry_id = request.POST.get('override_id')
+            entry = AcademicCalendarOverride.objects.filter(id=entry_id).first()
+            if entry:
+                d_type = request.POST.get('day_type', entry.day_type).strip()
+                d_order = request.POST.get('day_order', '').strip()
+                d_title = request.POST.get('title', '').strip()
+                d_desc = request.POST.get('description', '').strip()
+                entry.day_type = d_type if d_type in ('Holiday', 'WorkingDay') else entry.day_type
+                entry.day_order = d_order if (entry.day_type == 'WorkingDay' and d_order) else None
+                entry.title = d_title if (entry.day_type != 'Holiday' or d_title) else 'Holiday'
+                entry.description = d_desc
+                entry.save()
+                if entry.day_type == 'Holiday':
+                    upd, crt = sync_calendar_holiday_attendance([entry.date], mark_scheduled_slots=True)
+                    messages.success(request, f"Updated {entry.date.strftime('%d-%m-%Y')} as Holiday (synced {upd + crt} attendance records).")
+                else:
+                    messages.success(request, f"Updated {entry.date.strftime('%d-%m-%Y')} successfully.")
+
+        elif action == 'quick_toggle':
+            entry_id = request.POST.get('override_id')
+            entry = AcademicCalendarOverride.objects.filter(id=entry_id).first()
+            if entry:
+                if entry.day_type == 'Holiday':
+                    entry.day_type = 'WorkingDay'
+                    if entry.title == 'Holiday':
+                        entry.title = ''
+                    entry.save()
+                    messages.success(request, f"{entry.date.strftime('%d-%m-%Y')} changed to Working Day.")
+                else:
+                    entry.day_type = 'Holiday'
+                    entry.day_order = None
+                    if not entry.title:
+                        entry.title = 'Holiday'
+                    entry.save()
+                    upd, crt = sync_calendar_holiday_attendance([entry.date], mark_scheduled_slots=True)
+                    messages.success(request, f"{entry.date.strftime('%d-%m-%Y')} marked as Holiday (synced {upd + crt} attendance records).")
+
+        elif action == 'sync_holidays':
+            h_dates = get_calendar_holiday_dates()
+            upd, crt = sync_calendar_holiday_attendance(h_dates, mark_scheduled_slots=True)
+            messages.success(
+                request,
+                f"Synced Academic Calendar Holidays with Student Attendance: updated {upd} existing record(s) and marked {crt} scheduled session(s) as Holiday."
+            )
+
+        elif action == 'import_csv':
+            csv_file = request.FILES.get('calendar_csv')
+            ay = request.POST.get('import_academic_year', '').strip() or resolve_academic_year()
+            sem_type = request.POST.get('import_semester_type', 'All').strip() or 'All'
+            if not csv_file:
+                messages.error(request, "Please upload a CSV file to import.")
             else:
                 try:
-                    override_date = datetime.datetime.strptime(date_str, '%Y-%m-%d').date()
-                    AcademicCalendarOverride.objects.update_or_create(
-                        date=override_date,
-                        defaults={
-                            'day_type': day_type,
-                            'day_order': day_order if day_type == 'WorkingDay' else None,
-                            'title': title,
-                            'description': description
-                        }
-                    )
-                    messages.success(request, f"Academic Calendar Override saved for {override_date.strftime('%d-%b-%Y')} ({title}).")
-                except ValueError:
-                    messages.error(request, "Invalid date format.")
+                    raw_text = csv_file.read().decode('utf-8-sig')
+                    reader = csv.DictReader(io.StringIO(raw_text))
+                    imp_count = 0
+                    imp_holidays = []
+                    for row in reader:
+                        norm = {k.strip().lower(): (v or '').strip() for k, v in row.items() if k}
+                        d_obj = _parse_date_flex(norm.get('date') or norm.get('override_date', ''))
+                        if not d_obj:
+                            continue
+                        raw_title = norm.get('title') or norm.get('particulars') or norm.get('description') or ''
+                        raw_type = (norm.get('day_type') or norm.get('type') or '').lower()
+                        raw_order = norm.get('day_order') or norm.get('order') or ''
+                        if 'holiday' in raw_type or 'holiday' in raw_title.lower() or not raw_type and not raw_title and d_obj.weekday() in (5, 6):
+                            d_type = 'Holiday'
+                            d_order = None
+                            if not raw_title:
+                                raw_title = 'Holiday'
+                        else:
+                            d_type = 'WorkingDay'
+                            d_order = raw_order.title() if raw_order.title() in ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday') else None
+                        AcademicCalendarOverride.objects.update_or_create(
+                            date=d_obj,
+                            defaults={
+                                'day_type': d_type,
+                                'day_order': d_order,
+                                'title': raw_title,
+                                'academic_year': ay,
+                                'semester_type': sem_type,
+                            }
+                        )
+                        imp_count += 1
+                        if d_type == 'Holiday':
+                            imp_holidays.append(d_obj)
+                    if imp_holidays:
+                        sync_calendar_holiday_attendance(imp_holidays, mark_scheduled_slots=False)
+                    messages.success(request, f"Imported {imp_count} Academic Calendar entries cleanly.")
+                except Exception as exc:
+                    messages.error(request, f"CSV import failed: {exc}")
 
         elif action == 'delete_override':
             override_id = request.POST.get('override_id')
             AcademicCalendarOverride.objects.filter(id=override_id).delete()
-            messages.success(request, "Academic calendar override deleted successfully.")
+            messages.success(request, "Academic calendar entry removed.")
 
-        return redirect('staffs:academic_calendar_console')
+        elif action == 'clear_filtered':
+            c_ay = request.POST.get('clear_ay', '').strip()
+            c_term = request.POST.get('clear_term', '').strip()
+            qs_del = AcademicCalendarOverride.objects.all()
+            if c_ay:
+                qs_del = qs_del.filter(academic_year=c_ay)
+            if c_term and c_term != 'All':
+                qs_del = qs_del.filter(semester_type=c_term)
+            if not c_ay and (not c_term or c_term == 'All'):
+                messages.warning(request, "Select a specific Academic Year or Semester Term before clearing entries.")
+            else:
+                deleted_cnt, _ = qs_del.delete()
+                messages.success(request, f"Removed {deleted_cnt} calendar entries.")
 
-    overrides = AcademicCalendarOverride.objects.all().order_by('-date')
+        next_qs = request.POST.get('next_qs', '').strip()
+        target_url = reverse('staffs:academic_calendar_console')
+        if next_qs:
+            target_url = f"{target_url}?{next_qs}"
+        return redirect(target_url)
+
+    # --- GET Filtering, Cumulative Working Day Numbering & Export ---
+    selected_ay = request.GET.get('academic_year', '').strip()
+    selected_term = request.GET.get('semester_type', '').strip()
+    selected_month = request.GET.get('month', '').strip()
+    filter_type = request.GET.get('filter_type', '').strip()
+    search_query = request.GET.get('q', '').strip()
+    export_csv = request.GET.get('export', '').strip() == 'csv'
+
+    term_qs = AcademicCalendarOverride.objects.all().order_by('date')
+    if selected_ay:
+        term_qs = term_qs.filter(academic_year=selected_ay)
+    if selected_term and selected_term in ('Odd', 'Even'):
+        term_qs = term_qs.filter(semester_type=selected_term)
+
+    all_term_entries = list(term_qs)
+    numbered_rows = compute_academic_calendar_rows(all_term_entries)
+
+    total_working_days = sum(1 for r in numbered_rows if not r['is_holiday'])
+    total_holidays = sum(1 for r in numbered_rows if r['is_holiday'])
+    total_day_orders = sum(1 for r in numbered_rows if not r['is_holiday'] and r['entry'].day_order)
+
+    # Available filter dropdown values
+    all_entries_for_opts = AcademicCalendarOverride.objects.all()
+    available_years = sorted(
+        {ay for ay in all_entries_for_opts.values_list('academic_year', flat=True) if ay} | {resolve_academic_year()},
+        reverse=True,
+    )
+    available_months = sorted(
+        {d.strftime('%Y-%m') for d in term_qs.values_list('date', flat=True)},
+    )
+
+    # Apply view-level filters AFTER cumulative numbering so working day # stays exact
+    display_rows = numbered_rows
+    if selected_month:
+        display_rows = [r for r in display_rows if r['date'].strftime('%Y-%m') == selected_month]
+    if filter_type == 'Holiday':
+        display_rows = [r for r in display_rows if r['is_holiday']]
+    elif filter_type == 'WorkingDay':
+        display_rows = [r for r in display_rows if not r['is_holiday']]
+    elif filter_type == 'events':
+        display_rows = [r for r in display_rows if (r['entry'].title and r['entry'].title != 'Holiday') or r['entry'].day_order]
+    elif filter_type == 'day_order':
+        display_rows = [r for r in display_rows if r['entry'].day_order]
+    if search_query:
+        sq = search_query.lower()
+        display_rows = [
+            r for r in display_rows
+            if sq in (r['particulars'] or '').lower()
+            or sq in (r['day_name'] or '').lower()
+            or sq in r['date'].strftime('%d-%m-%Y')
+            or sq in (r['entry'].description or '').lower()
+        ]
+
+    if export_csv:
+        response = HttpResponse(content_type='text/csv')
+        response['Content-Disposition'] = 'attachment; filename="academic_calendar.csv"'
+        writer = csv.writer(response)
+        writer.writerow(['Date', 'Day', 'Particulars', 'Working Day'])
+        for r in display_rows:
+            writer.writerow([
+                r['date'].strftime('%d-%m-%Y'),
+                r['day_name'],
+                r['particulars'],
+                r['working_day_number'] if r['working_day_number'] is not None else '',
+            ])
+        return response
+
+    holiday_dates_all = get_calendar_holiday_dates()
+    unsynced_holiday_count = (
+        StudentAttendance.objects.filter(date__in=holiday_dates_all).exclude(status='Holiday').count()
+        if holiday_dates_all else 0
+    )
+
+    paginator = Paginator(display_rows, 60)
+    page_obj = paginator.get_page(request.GET.get('page', 1))
+
+    qd = request.GET.copy()
+    qd.pop('page', None)
+    base_qs = qd.urlencode()
 
     return render(request, 'staff/academic_calendar.html', {
         'staff': current_staff,
-        'overrides': overrides,
+        'rows': page_obj.object_list,
+        'page_obj': page_obj,
+        'overrides': all_term_entries,  # preserved for backward template/test inspection
+        'total_working_days': total_working_days,
+        'total_holidays': total_holidays,
+        'total_day_orders': total_day_orders,
+        'unsynced_holiday_count': unsynced_holiday_count,
+        'available_years': available_years,
+        'available_months': available_months,
+        'selected_ay': selected_ay,
+        'selected_term': selected_term,
+        'selected_month': selected_month,
+        'filter_type': filter_type,
+        'search_query': search_query,
+        'base_qs': base_qs,
+        'default_academic_year': resolve_academic_year(),
     })
 
 
@@ -3040,17 +3405,23 @@ def attendance_calendar(request, subject_id):
         7: ('15:30', '16:30'),
     }
 
-    timetable_entries = Timetable.objects.filter(subject=subject).order_by('period')
+    from .utils import filter_active_timetable_qs
+    timetable_entries = filter_active_timetable_qs(
+        Timetable.objects.filter(subject=subject),
+        require_published=True,
+        check_dates=False,
+        check_semester_enabled=True,
+    ).order_by('period')
     timetable_map = {}
     for entry in timetable_entries:
         if entry.day not in timetable_map:
             timetable_map[entry.day] = []
-        timetable_map[entry.day].append(entry.period)
+        timetable_map[entry.day].append(entry)
 
     # Precompute group start times for contiguous timetable periods
     period_group_starts = {}
     for d_name, p_list in timetable_map.items():
-        sorted_p = sorted(list(set(p_list)))
+        sorted_p = sorted(list(set(e.period for e in p_list)))
         p_groups = []
         for p in sorted_p:
             if p_groups and p_groups[-1][-1] == p - 1:
@@ -3101,7 +3472,11 @@ def attendance_calendar(request, subject_id):
 
             day_name = eff_day_name if (is_working_sat and eff_day_name) else day.strftime('%A')
             if day_name in timetable_map:
-                sorted_p = sorted(list(set(timetable_map[day_name])))
+                day_entries = [
+                    e for e in timetable_map[day_name]
+                    if (e.from_date is None or e.from_date <= day) and (e.to_date is None or e.to_date >= day)
+                ]
+                sorted_p = sorted(list(set(e.period for e in day_entries)))
                 grouped_p = []
                 for p in sorted_p:
                     if grouped_p and grouped_p[-1][-1] == p - 1:
@@ -3165,7 +3540,7 @@ def attendance_calendar(request, subject_id):
                         'end': end_str,
                         'status_class': p_status,
                         'status_title': p_title,
-                        'url': reverse('staffs:manage_attendance', kwargs={'subject_id': subject.id}) + f"?date={day.strftime('%Y-%m-%d')}&time={start_str}&end_time={end_str}"
+                        'url': '' if is_day_holiday else (reverse('staffs:manage_attendance', kwargs={'subject_id': subject.id}) + f"?date={day.strftime('%Y-%m-%d')}&time={start_str}&end_time={end_str}")
                     })
 
             # Overall day status indicator dot
@@ -3188,9 +3563,9 @@ def attendance_calendar(request, subject_id):
                 'is_today': (day == today_date),
                 'is_holiday': is_day_holiday,
                 'holiday_title': holiday_title if is_day_holiday else None,
-                'classes': day_classes,
+                'classes': [] if is_day_holiday else day_classes,
                 'status_class': status_class,
-                'url': reverse('staffs:manage_attendance', kwargs={'subject_id': subject.id}) + f"?date={day.strftime('%Y-%m-%d')}"
+                'url': '' if is_day_holiday else (reverse('staffs:manage_attendance', kwargs={'subject_id': subject.id}) + f"?date={day.strftime('%Y-%m-%d')}")
             })
         calendar_rows.append(week_data)
 
@@ -3204,6 +3579,8 @@ def attendance_calendar(request, subject_id):
     else:
         next_date = datetime.date(cal_year, cal_month + 1, 1)
 
+    _, is_today_holiday, _, _ = get_effective_day_order(today_date)
+
     return render(request, 'staff/attendance_calendar.html', {
         'subject': subject,
         'calendar_rows': calendar_rows,
@@ -3212,6 +3589,7 @@ def attendance_calendar(request, subject_id):
         'prev_month_url': f"?date={prev_date.strftime('%Y-%m-%d')}",
         'next_month_url': f"?date={next_date.strftime('%Y-%m-%d')}",
         'current_date': date_obj.strftime('%Y-%m-%d'),
+        'is_today_holiday': is_today_holiday,
     })
 
 
@@ -3271,16 +3649,24 @@ def overall_attendance_calendar(request):
         7: ('15:30', '16:30'),
     }
 
-    timetable_entries = Timetable.objects.filter(subject__in=subjects_to_include).select_related('subject').order_by('day', 'period')
+    from .utils import filter_active_timetable_qs
+    timetable_entries = filter_active_timetable_qs(
+        Timetable.objects.filter(subject__in=subjects_to_include),
+        require_published=True,
+        check_dates=False,
+        check_semester_enabled=True,
+    ).select_related('subject').order_by('day', 'period')
     timetable_map = {}
     for entry in timetable_entries:
         if entry.day not in timetable_map:
             timetable_map[entry.day] = []
-        if not any(item['period'] == entry.period and item['subject'].id == entry.subject.id for item in timetable_map[entry.day]):
+        if not any(item['period'] == entry.period and item['subject'].id == entry.subject.id and item['from_date'] == entry.from_date and item['to_date'] == entry.to_date for item in timetable_map[entry.day]):
             timetable_map[entry.day].append({
                 'period': entry.period,
                 'subject': entry.subject,
                 'batch': entry.batch,
+                'from_date': entry.from_date,
+                'to_date': entry.to_date,
             })
 
     # Precompute group start times for contiguous timetable periods per subject
@@ -3343,7 +3729,11 @@ def overall_attendance_calendar(request):
 
             day_name = eff_day_name if (is_working_sat and eff_day_name) else day.strftime('%A')
             if day_name in timetable_map:
-                sorted_entries = sorted(timetable_map[day_name], key=lambda x: x['period'])
+                day_items = [
+                    it for it in timetable_map[day_name]
+                    if (it.get('from_date') is None or it['from_date'] <= day) and (it.get('to_date') is None or it['to_date'] >= day)
+                ]
+                sorted_entries = sorted(day_items, key=lambda x: x['period'])
                 grouped_entries = []
                 for item in sorted_entries:
                     if not grouped_entries:
@@ -3437,9 +3827,11 @@ def overall_attendance_calendar(request):
             else:
                 status_class = "empty"
 
-            first_class_url = day_classes[0]['url'] if day_classes else (
-                reverse('staffs:manage_attendance', kwargs={'subject_id': subjects_to_include[0].id}) + f"?date={day.strftime('%Y-%m-%d')}"
-                if subjects_to_include else reverse('staffs:staff_dashboard')
+            first_class_url = '' if is_day_holiday else (
+                day_classes[0]['url'] if day_classes else (
+                    reverse('staffs:manage_attendance', kwargs={'subject_id': subjects_to_include[0].id}) + f"?date={day.strftime('%Y-%m-%d')}"
+                    if subjects_to_include else reverse('staffs:staff_dashboard')
+                )
             )
 
             week_data.append({
@@ -3450,7 +3842,7 @@ def overall_attendance_calendar(request):
                 'is_today': (day == today_date),
                 'is_holiday': is_day_holiday,
                 'holiday_title': holiday_title if is_day_holiday else None,
-                'classes': day_classes,
+                'classes': [] if is_day_holiday else day_classes,
                 'status_class': status_class,
                 'url': first_class_url
             })
@@ -3485,7 +3877,7 @@ def attendance_report(request, subject_id):
         return redirect('staffs:stafflogin')
         
     from .models import Subject
-    from students.models import StudentAttendance
+    from students.models import StudentAttendance, SemesterAttendanceArchive
     from django.db.models import Count, Q
     import datetime
     import calendar
@@ -3493,22 +3885,35 @@ def attendance_report(request, subject_id):
     subject = get_object_or_404(Subject, id=subject_id)
     current_staff = get_object_or_404(Staff, staff_id=request.session['staff_id'])
 
+    # Also allow staff who previously taught archived cohorts of this subject
+    taught_archived = SemesterAttendanceArchive.objects.filter(
+        Q(subject=subject) | Q(subject_code=subject.code, semester=subject.semester)
+    ).filter(
+        Q(course_staff=current_staff) | Q(primary_staff=current_staff)
+    ).exists()
+
     can_view_report = (
-        current_staff.is_staff_admin or 
-        current_staff.has_role('Attendance Incharge') or 
-        current_staff.has_role('Student Coordinator') or 
+        current_staff.is_staff_admin or
+        current_staff.has_role('Attendance Incharge') or
+        current_staff.has_role('Student Coordinator') or
         current_staff.has_role('HOD') or
         (current_staff.has_role('Class Incharge') and subject.semester == current_staff.assigned_semester) or
-        subject.staff == current_staff or 
-        subject.staff_batch_b == current_staff or 
-        subject.assistant_staff == current_staff
+        subject.staff == current_staff or
+        subject.staff_batch_b == current_staff or
+        subject.assistant_staff == current_staff or
+        taught_archived
     )
     if not can_view_report:
         messages.error(request, "Access Denied: You are not assigned to this subject.")
         return redirect('staffs:staff_dashboard')
 
-    students = Student.objects.filter(current_semester=subject.semester).order_by('roll_number')
-    
+    archived_years = list(
+        SemesterAttendanceArchive.objects.filter(
+            Q(subject=subject) | Q(subject_code=subject.code, semester=subject.semester)
+        ).values_list('academic_year', flat=True).distinct().order_by('-academic_year')
+    )
+    archive_ay = request.GET.get('archive_ay', '').strip()
+
     # Filter Parameters
     start_date = request.GET.get('start_date')
     end_date = request.GET.get('end_date')
@@ -3516,70 +3921,128 @@ def attendance_report(request, subject_id):
     status_filter = request.GET.get('status')
     batch_filter = request.GET.get('batch', '').strip()
     export_action = request.GET.get('export')
-    
-    if batch_filter in ['A', 'B']:
-        students = students.filter(lab_batch=batch_filter)
-        
-    attendance_qs = StudentAttendance.objects.filter(subject=subject)
-    
-    # Date Filtering
-    if start_date and end_date:
-        attendance_qs = attendance_qs.filter(date__range=[start_date, end_date])
-    
-    # Calculate attendance summary
+
     summary_data = []
-    
-    # Get total working days (unique dates with attendance for this subject within filter)
-    working_dates_qs = attendance_qs.values_list('date', flat=True).distinct().order_by('date')
-    working_dates = list(working_dates_qs)
-    total_dates = len(working_dates)
-    
-    # Filter Students if searching
-    if search_query:
-        students = students.filter(Q(student_name__icontains=search_query) | Q(roll_number__icontains=search_query))
-
-    # Calculate stats
+    working_dates = []
+    total_dates = 0
     total_percentage_sum = 0
-    count_safe = 0      # >= 75%
-    count_warning = 0   # 60-75%
-    count_critical = 0  # < 60%
-    
-    class_total_students = students.count()
+    count_safe = 0
+    count_warning = 0
+    count_critical = 0
 
-    for student in students:
-        student_attendance = attendance_qs.filter(student=student)
-        present_count = student_attendance.filter(status='Present').count()
-        absent_count = student_attendance.filter(status='Absent').count()
-        
-        percentage = (present_count / total_dates * 100) if total_dates > 0 else 0
-        total_percentage_sum += percentage
+    if archive_ay:
+        arch_qs = SemesterAttendanceArchive.objects.filter(
+            Q(subject=subject) | Q(subject_code=subject.code, semester=subject.semester),
+            academic_year=archive_ay,
+        ).select_related('student').order_by('student_roll_number')
+        if batch_filter in ['A', 'B']:
+            arch_qs = arch_qs.filter(student_lab_batch=batch_filter)
+        if search_query:
+            arch_qs = arch_qs.filter(
+                Q(student_name__icontains=search_query) | Q(student_roll_number__icontains=search_query)
+            )
+        arch_list = list(arch_qs)
+        class_total_students = len(arch_list)
+        if arch_list:
+            total_dates = max(a.total_classes for a in arch_list)
+        for rec in arch_list:
+            pct = float(rec.attendance_percentage)
+            total_percentage_sum += pct
+            if pct >= 75:
+                category = 'safe'
+                count_safe += 1
+            elif 60 <= pct < 75:
+                category = 'warning'
+                count_warning += 1
+            else:
+                category = 'critical'
+                count_critical += 1
 
-        # Determine Category
-        if percentage >= 75:
-            category = 'safe'
-            count_safe += 1
-        elif 60 <= percentage < 75:
-            category = 'warning'
-            count_warning += 1
-        else:
-            category = 'critical'
-            count_critical += 1
+            if status_filter == 'safe' and category != 'safe':
+                continue
+            if status_filter == 'warning' and category != 'warning':
+                continue
+            if status_filter == 'critical' and category != 'critical':
+                continue
 
-        # Filter Logic
-        if status_filter == 'safe' and category != 'safe':
-            continue
-        if status_filter == 'warning' and category != 'warning':
-            continue
-        if status_filter == 'critical' and category != 'critical':
-            continue
+            summary_data.append({
+                'student': rec.student,
+                'present': rec.attended_count,
+                'od': rec.od_count,
+                'absent': rec.absent_count,
+                'total_classes': rec.total_classes,
+                'percentage': round(pct, 2),
+                'category': category,
+                'is_archived': True,
+            })
+    else:
+        from .utils import get_calendar_holiday_dates
+        cal_holiday_dates = get_calendar_holiday_dates()
 
-        summary_data.append({
-            'student': student,
-            'present': present_count,
-            'absent': absent_count,
-            'percentage': round(percentage, 2),
-            'category': category
-        })
+        students = Student.objects.filter(current_semester=subject.semester).order_by('roll_number')
+        if batch_filter in ['A', 'B']:
+            students = students.filter(lab_batch=batch_filter)
+
+        attendance_qs = StudentAttendance.objects.filter(subject=subject).exclude(status='Holiday')
+        if cal_holiday_dates:
+            attendance_qs = attendance_qs.exclude(date__in=cal_holiday_dates)
+
+        # Date Filtering
+        if start_date and end_date:
+            attendance_qs = attendance_qs.filter(date__range=[start_date, end_date])
+
+        # Exclude Holidays from conducted working dates
+        working_dates_qs = attendance_qs.values_list('date', flat=True).distinct().order_by('date')
+        working_dates = list(working_dates_qs)
+        total_dates = len(working_dates)
+
+        # Filter Students if searching
+        if search_query:
+            students = students.filter(Q(student_name__icontains=search_query) | Q(roll_number__icontains=search_query))
+
+        class_total_students = students.count()
+
+        for student in students:
+            student_attendance = attendance_qs.filter(student=student)
+            present_only = student_attendance.filter(status='Present').count()
+            od_count = student_attendance.filter(status='OD').count()
+            present_count = present_only + od_count
+            absent_count = student_attendance.filter(status='Absent').count()
+            student_conducted = student_attendance.exclude(status='Holiday').count()
+            denom = total_dates if total_dates >= student_conducted and total_dates > 0 else student_conducted
+
+            percentage = (present_count / denom * 100) if denom > 0 else 0
+            total_percentage_sum += percentage
+
+            # Determine Category
+            if percentage >= 75:
+                category = 'safe'
+                count_safe += 1
+            elif 60 <= percentage < 75:
+                category = 'warning'
+                count_warning += 1
+            else:
+                category = 'critical'
+                count_critical += 1
+
+            # Filter Logic
+            if status_filter == 'safe' and category != 'safe':
+                continue
+            if status_filter == 'warning' and category != 'warning':
+                continue
+            if status_filter == 'critical' and category != 'critical':
+                continue
+
+            summary_data.append({
+                'student': student,
+                'present': present_count,
+                'od': od_count,
+                'absent': absent_count,
+                'total_classes': denom,
+                'percentage': round(percentage, 2),
+                'category': category,
+                'is_archived': False,
+            })
 
     # Calculate Class Average
     avg_attendance = (total_percentage_sum / len(summary_data)) if len(summary_data) > 0 else 0
@@ -3756,12 +4219,18 @@ def attendance_report(request, subject_id):
             wb.save(response)
             return response
 
+    from .utils import get_effective_day_order
+    _, is_today_holiday, _, _ = get_effective_day_order(timezone.localtime(timezone.now()).date())
+
     return render(request, 'staff/attendance_report.html', {
         'subject': subject,
         'summary_data': summary_data,
         'total_working_days': total_dates,
         'working_dates': working_dates,
         'current_staff': current_staff,
+        'archived_years': archived_years,
+        'selected_archive_ay': archive_ay,
+        'is_today_holiday': is_today_holiday,
         # Stats
         'stats': {
             'total_students': class_total_students,
@@ -3777,6 +4246,7 @@ def attendance_report(request, subject_id):
             'q': search_query,
             'status': status_filter,
             'batch': batch_filter,
+            'archive_ay': archive_ay,
         }
     })
 
@@ -3944,12 +4414,20 @@ def timetable(request):
     staff = Staff.objects.get(staff_id=request.session['staff_id'])
     if staff.is_staff_admin or staff.is_timetable_incharge:
         return hod_published_timetables(request)
-    
-    selected_semester = request.GET.get('semester', 1)
-    try:
-        selected_semester = int(selected_semester)
-    except ValueError:
-        selected_semester = 1
+
+    from .models import SemesterSetting
+    from .utils import filter_active_timetable_qs
+    disabled_sems = SemesterSetting.get_disabled_semesters()
+    enabled_semesters = [s for s in range(1, 9) if s not in disabled_sems]
+
+    sem_param = request.GET.get('semester')
+    if sem_param is not None:
+        try:
+            selected_semester = int(sem_param)
+        except ValueError:
+            selected_semester = enabled_semesters[0] if enabled_semesters else 1
+    else:
+        selected_semester = enabled_semesters[0] if enabled_semesters else 1
         
     selected_academic_year = request.GET.get('academic_year', '2026-2027').strip()
     existing_years = list(Timetable.objects.values_list('academic_year', flat=True).distinct())
@@ -3958,8 +4436,21 @@ def timetable(request):
     if selected_academic_year not in available_academic_years:
         selected_academic_year = '2026-2027'
 
-    # Fetch timetable entries for selected semester & academic year
-    entries = Timetable.objects.filter(academic_year=selected_academic_year, semester=selected_semester)
+    semester_disabled = selected_semester in disabled_sems
+    today_date = timezone.localtime(timezone.now()).date()
+
+    # Fetch active published timetable entries for selected semester & academic year
+    if semester_disabled:
+        entries = Timetable.objects.none()
+    else:
+        entries = filter_active_timetable_qs(
+            Timetable.objects.filter(academic_year=selected_academic_year, semester=selected_semester),
+            target_date=today_date,
+            require_published=True,
+            check_dates=True,
+            check_semester_enabled=True,
+        ).select_related('subject', 'staff')
+    has_entries = entries.exists()
     
     # Structure data for the template: { 'Day': { periods... } }
     # Or just pass entries and let template handle filtering, but structured is better
@@ -4011,7 +4502,9 @@ def timetable(request):
         'selected_semester': selected_semester,
         'selected_academic_year': selected_academic_year,
         'available_academic_years': available_academic_years,
-        'semesters': range(1, 9)
+        'semesters': enabled_semesters,
+        'semester_disabled': semester_disabled,
+        'has_entries': has_entries,
     })
 
 def assign_lab_batches(request):
@@ -4203,6 +4696,27 @@ def edit_timetable(request, semester):
                 return get_or_create_special_subject(s_val, semester)
             return Subject.objects.filter(id=s_val).first() or Subject.objects.filter(code=s_val, semester=semester).first()
 
+        from .models import PublishedTimetableVersion, SemesterSetting
+        existing_sem_qs = Timetable.objects.filter(academic_year=selected_academic_year, semester=semester)
+        if existing_sem_qs.exists():
+            sem_is_published = existing_sem_qs.filter(is_published=True).exists()
+        else:
+            sem_is_published = True
+
+        active_ver = PublishedTimetableVersion.objects.filter(
+            academic_year=selected_academic_year, semester=semester, is_active=True
+        ).first()
+        sem_setting = SemesterSetting.objects.filter(semester=semester).first()
+
+        first_from = existing_sem_qs.filter(from_date__isnull=False).values_list('from_date', flat=True).first()
+        first_to = existing_sem_qs.filter(to_date__isnull=False).values_list('to_date', flat=True).first()
+        sem_from_date = first_from or (active_ver.from_date if active_ver else None) or (
+            sem_setting.from_date if (sem_setting and (not sem_setting.academic_year or sem_setting.academic_year == selected_academic_year)) else None
+        )
+        sem_to_date = first_to or (active_ver.to_date if active_ver else None) or (
+            sem_setting.to_date if (sem_setting and (not sem_setting.academic_year or sem_setting.academic_year == selected_academic_year)) else None
+        )
+
         with transaction.atomic():
             for day in days:
                 for period in periods:
@@ -4210,11 +4724,12 @@ def edit_timetable(request, semester):
                     lab_a_val = request.POST.get(f'lab_a_{day}_{period}', '').strip()
                     lab_b_val = request.POST.get(f'lab_b_{day}_{period}', '').strip()
 
-                    if sub_val in ['LAB_SESSION', 'LAB_SESSION_2H'] and (not lab_a_val or not lab_b_val):
+                    is_lab_sub_val = (sub_val in ['LAB_SESSION', 'LAB_SESSION_2H'] or sub_val in lab_subject_ids or sub_val in lab_subject_codes)
+                    if is_lab_sub_val and (not lab_a_val or not lab_b_val):
                         related_periods = []
                         for block in MORNING_LAB_BLOCKS + [AFTERNOON_LAB_BLOCK]:
                             if period in block:
-                                related_periods = block
+                                related_periods = [p for p in block if post_grid[day].get(p) == sub_val]
                                 break
                         for p in related_periods:
                             if not lab_a_val:
@@ -4252,6 +4767,18 @@ def edit_timetable(request, semester):
                             if batch_entry.staff != b_staff:
                                 batch_entry.staff = b_staff
                                 changed = True
+                            if sem_from_date and batch_entry.from_date != sem_from_date:
+                                batch_entry.from_date = sem_from_date
+                                changed = True
+                            if sem_to_date and batch_entry.to_date != sem_to_date:
+                                batch_entry.to_date = sem_to_date
+                                changed = True
+                            if batch_entry.is_published != sem_is_published:
+                                batch_entry.is_published = sem_is_published
+                                changed = True
+                            if active_ver and batch_entry.version_id != active_ver.id:
+                                batch_entry.version = active_ver
+                                changed = True
 
                             if changed:
                                 batch_entry.save()
@@ -4268,7 +4795,11 @@ def edit_timetable(request, semester):
                                     period=period,
                                     subject=b_subject,
                                     staff=b_staff,
-                                    batch=batch_val
+                                    batch=batch_val,
+                                    is_published=sem_is_published,
+                                    from_date=sem_from_date,
+                                    to_date=sem_to_date,
+                                    version=active_ver,
                                 )
                                 if b_staff:
                                     send_staff_notification(b_staff, "📅 Timetable Assigned", f"You have been assigned {b_subject.code} on {day} Period {period} (Batch {batch_val}).", url="/staffs/my-timetable/")
@@ -4276,7 +4807,11 @@ def edit_timetable(request, semester):
                                 pass
 
                     if current_batch == 'All':
-                        if sub_val in ['LAB_SESSION', 'LAB_SESSION_2H'] and (lab_a_val or lab_b_val):
+                        use_split_batch = (
+                            (sub_val in ['LAB_SESSION', 'LAB_SESSION_2H'] and bool(lab_a_val or lab_b_val))
+                            or (is_lab_sub_val and bool(lab_a_val or lab_b_val) and (lab_a_val != lab_b_val or (lab_a_val and lab_a_val != sub_val) or (lab_b_val and lab_b_val != sub_val)))
+                        )
+                        if use_split_batch:
                             for entry in entries:
                                 if entry.batch == 'All' and entry.pk is not None:
                                     if entry.staff:
@@ -4331,19 +4866,50 @@ def edit_timetable(request, semester):
                                     period=period,
                                     subject=all_entry.subject,
                                     staff=all_entry.staff,
-                                    batch=other_batch
+                                    batch=other_batch,
+                                    is_published=sem_is_published,
+                                    from_date=all_entry.from_date or sem_from_date,
+                                    to_date=all_entry.to_date or sem_to_date,
+                                    version=all_entry.version or active_ver,
                                 )
                                 all_entry.delete()
 
                             if b_subject:
-                                Timetable.objects.update_or_create(
+                                existing_batch_qs = Timetable.objects.filter(
                                     academic_year=selected_academic_year,
                                     semester=semester,
                                     day=day,
                                     period=period,
                                     batch=current_batch,
-                                    defaults={'subject': b_subject, 'staff': b_staff}
                                 )
+                                existing_batch_obj = existing_batch_qs.first()
+                                if existing_batch_obj:
+                                    if existing_batch_qs.count() > 1:
+                                        existing_batch_qs.exclude(pk=existing_batch_obj.pk).delete()
+                                    existing_batch_obj.subject = b_subject
+                                    existing_batch_obj.staff = b_staff
+                                    existing_batch_obj.is_published = sem_is_published
+                                    if sem_from_date:
+                                        existing_batch_obj.from_date = sem_from_date
+                                    if sem_to_date:
+                                        existing_batch_obj.to_date = sem_to_date
+                                    if active_ver:
+                                        existing_batch_obj.version = active_ver
+                                    existing_batch_obj.save()
+                                else:
+                                    Timetable.objects.create(
+                                        academic_year=selected_academic_year,
+                                        semester=semester,
+                                        day=day,
+                                        period=period,
+                                        batch=current_batch,
+                                        subject=b_subject,
+                                        staff=b_staff,
+                                        is_published=sem_is_published,
+                                        from_date=sem_from_date,
+                                        to_date=sem_to_date,
+                                        version=active_ver,
+                                    )
                             else:
                                 Timetable.objects.filter(
                                     academic_year=selected_academic_year,
@@ -4358,8 +4924,11 @@ def edit_timetable(request, semester):
             ver_obj = create_timetable_version_snapshot(selected_academic_year, semester, staff, version_name=ver_label)
             if ver_obj:
                 messages.success(request, f'Draft saved and Version Snapshot ({ver_obj.version_name}) archived to DB successfully.')
+            else:
+                messages.warning(request, 'Timetable saved, but no scheduled slots exist yet to create a version snapshot.')
+            return redirect(f'/staffs/hod/published-timetables/?semester={semester}&academic_year={selected_academic_year}&tab=history')
         else:
-            messages.success(request, f'Draft timetable for Academic Year {selected_academic_year} Semester {semester} updated successfully.')
+            messages.success(request, f'Timetable grid for Academic Year {selected_academic_year} Semester {semester} saved to database successfully.')
         return redirect(f'/staffs/hod/published-timetables/?semester={semester}&academic_year={selected_academic_year}&tab=edit')
         
     # GET Request: Fetch timetable entries for selected semester & academic year
@@ -4410,10 +4979,12 @@ def edit_timetable(request, semester):
         timetable_rows.append((day, timetable_data[day]))
         
     import json as _json
-    # Build faculty occupancy map for conflict detection across ALL semesters for the selected academic year
+    from .models import SemesterSetting
+    disabled_sems = SemesterSetting.get_disabled_semesters()
+    # Build faculty occupancy map for conflict detection across enabled semesters for the selected academic year
     all_academic_entries = Timetable.objects.filter(
         academic_year=selected_academic_year
-    ).select_related('staff', 'subject', 'subject__staff', 'subject__staff_batch_b')
+    ).exclude(semester__in=disabled_sems).select_related('staff', 'subject', 'subject__staff', 'subject__staff_batch_b')
 
     faculty_occupancy = {}
     for entry in all_academic_entries:
@@ -4476,7 +5047,7 @@ def create_timetable_version_snapshot(academic_year, semester, staff_user, from_
     """
     Saves a published/updated timetable snapshot forever in PublishedTimetableVersion.
     """
-    from .models import Timetable, PublishedTimetableVersion
+    from .models import Timetable, PublishedTimetableVersion, SemesterSetting
     import datetime
     from django.core.serializers.json import DjangoJSONEncoder
 
@@ -4484,12 +5055,27 @@ def create_timetable_version_snapshot(academic_year, semester, staff_user, from_
     if not entries.exists():
         return None
 
+    prev_active_ver = PublishedTimetableVersion.objects.filter(
+        academic_year=academic_year, semester=semester, is_active=True
+    ).first()
+    sem_setting = SemesterSetting.objects.filter(semester=semester).first()
+
     if not from_date_val:
         first_with_from = entries.filter(from_date__isnull=False).first()
-        from_date_val = first_with_from.from_date if first_with_from else datetime.date.today()
+        from_date_val = (
+            (first_with_from.from_date if first_with_from else None)
+            or (prev_active_ver.from_date if prev_active_ver else None)
+            or (sem_setting.from_date if (sem_setting and (not sem_setting.academic_year or sem_setting.academic_year == academic_year)) else None)
+            or datetime.date.today()
+        )
     if not to_date_val:
         first_with_to = entries.filter(to_date__isnull=False).first()
-        to_date_val = first_with_to.to_date if first_with_to else (from_date_val + datetime.timedelta(days=150))
+        to_date_val = (
+            (first_with_to.to_date if first_with_to else None)
+            or (prev_active_ver.to_date if prev_active_ver else None)
+            or (sem_setting.to_date if (sem_setting and (not sem_setting.academic_year or sem_setting.academic_year == academic_year)) else None)
+            or (from_date_val + datetime.timedelta(days=150))
+        )
 
     version_name_to_use = version_name or version_name_val
     if not version_name_to_use:
@@ -4624,13 +5210,13 @@ def hod_published_timetables(request):
 
     active_tab = request.GET.get('tab', 'master')
 
-    # Handle POST Actions (Effect Dates, Timetable Grid Save, Batch Assignment)
+    # Handle POST Actions (Effect Dates, Timetable Grid Save, Batch Assignment, Semester Enable/Disable)
     if request.method == 'POST':
         action = request.POST.get('action')
         
         if action == 'set_effect_dates':
-            from_date_str = request.POST.get('from_date')
-            to_date_str = request.POST.get('to_date')
+            from_date_str = (request.POST.get('from_date') or '').strip()
+            to_date_str = (request.POST.get('to_date') or '').strip()
             from_date_val = None
             to_date_val = None
             if from_date_str:
@@ -4644,22 +5230,64 @@ def hod_published_timetables(request):
                 except ValueError:
                     pass
 
-            if from_date_val and to_date_val:
-                Timetable.objects.filter(academic_year=selected_academic_year, semester=selected_semester).update(
-                    from_date=from_date_val,
-                    to_date=to_date_val
-                )
-                from .models import PublishedTimetableVersion
+            if not from_date_val or not to_date_val:
+                messages.error(request, "Please provide both a valid 'From Date' and 'To Date'.")
+                return redirect(f"/staffs/hod/published-timetables/?academic_year={selected_academic_year}&semester={selected_semester}&batch={selected_batch}&tab={active_tab}")
+
+            if from_date_val > to_date_val:
+                messages.error(request, "Invalid date range: 'From Date' cannot be later than 'To Date'.")
+                return redirect(f"/staffs/hod/published-timetables/?academic_year={selected_academic_year}&semester={selected_semester}&batch={selected_batch}&tab={active_tab}")
+
+            from .models import PublishedTimetableVersion, SemesterSetting
+            SemesterSetting.objects.update_or_create(
+                semester=selected_semester,
+                defaults={
+                    'academic_year': selected_academic_year,
+                    'from_date': from_date_val,
+                    'to_date': to_date_val,
+                    'updated_by': staff,
+                }
+            )
+            sem_tt_qs = Timetable.objects.filter(academic_year=selected_academic_year, semester=selected_semester)
+            if sem_tt_qs.exists():
+                sem_tt_qs.update(from_date=from_date_val, to_date=to_date_val)
                 active_vers = PublishedTimetableVersion.objects.filter(academic_year=selected_academic_year, semester=selected_semester, is_active=True)
                 if active_vers.exists():
-                    active_vers.update(
-                        from_date=from_date_val,
-                        to_date=to_date_val
-                    )
+                    active_vers.update(from_date=from_date_val, to_date=to_date_val)
                 else:
                     create_timetable_version_snapshot(selected_academic_year, selected_semester, staff, from_date_val=from_date_val, to_date_val=to_date_val)
                 messages.success(request, f"Effective Date Range updated for Semester {selected_semester}: From {from_date_val.strftime('%d-%b-%Y')} to {to_date_val.strftime('%d-%b-%Y')}.")
-                return redirect(f"/staffs/hod/published-timetables/?academic_year={selected_academic_year}&semester={selected_semester}&tab=master")
+            else:
+                messages.success(request, f"Effective Date Range ({from_date_val.strftime('%d-%b-%Y')} to {to_date_val.strftime('%d-%b-%Y')}) saved for Semester {selected_semester} and will apply once timetable slots are added.")
+            batch_qs = f"&batch={selected_batch}" if selected_batch != 'All' else ""
+            return redirect(f"/staffs/hod/published-timetables/?academic_year={selected_academic_year}&semester={selected_semester}{batch_qs}&tab=master")
+
+        elif action == 'toggle_semester_status':
+            from .models import SemesterSetting
+            from .utils import log_audit
+            setting_obj, _ = SemesterSetting.objects.get_or_create(
+                semester=selected_semester,
+                defaults={'is_enabled': True, 'academic_year': selected_academic_year, 'updated_by': staff}
+            )
+            setting_obj.is_enabled = not setting_obj.is_enabled
+            setting_obj.updated_by = staff
+            setting_obj.save()
+            state_label = "Enabled" if setting_obj.is_enabled else "Disabled"
+            log_audit(
+                request,
+                action='TOGGLE_SEMESTER',
+                actor_type='Staff',
+                actor_id=staff.staff_id,
+                actor_name=staff.name,
+                object_type='SemesterSetting',
+                object_id=f"Sem{selected_semester}",
+                message=f"Semester {selected_semester} timetable visibility set to {state_label}."
+            )
+            if setting_obj.is_enabled:
+                messages.success(request, f"Semester {selected_semester} is now Enabled. Its timetable is visible to staff and students (subject to publish status & effective dates).")
+            else:
+                messages.warning(request, f"Semester {selected_semester} is now Disabled. Its timetable is hidden across all staff and student portals.")
+            return redirect(f"/staffs/hod/published-timetables/?academic_year={selected_academic_year}&semester={selected_semester}&batch={selected_batch}&tab={active_tab}")
 
         elif action == 'assign_batches':
             from students.models import Student
@@ -4769,6 +5397,11 @@ def hod_published_timetables(request):
             return redirect(f"/staffs/hod/published-timetables/?academic_year={selected_academic_year}&semester={selected_semester}&tab=history")
 
     # Semester Summary Cards for selected academic year (Sem 1 to 8)
+    from .models import SemesterSetting
+    from .utils import auto_unpublish_expired_timetables
+    today_date_val = timezone.localtime(timezone.now()).date()
+    auto_unpublish_expired_timetables(today_date_val)
+    disabled_sems = SemesterSetting.get_disabled_semesters()
     semesters_summary = []
     for sem in range(1, 9):
         sem_entries = Timetable.objects.filter(academic_year=selected_academic_year, semester=sem)
@@ -4781,6 +5414,7 @@ def hod_published_timetables(request):
             'semester': sem,
             'total_slots': total_slots,
             'is_published': is_pub,
+            'is_enabled': (sem not in disabled_sems),
             'assigned_faculty_count': assigned_faculty_count,
             'subject_count': subject_count,
             'is_selected': (sem == selected_semester)
@@ -4789,6 +5423,7 @@ def hod_published_timetables(request):
     # Fetch entries for selected academic year and semester
     entries = Timetable.objects.filter(academic_year=selected_academic_year, semester=selected_semester).select_related('subject', 'staff')
     semester_is_published = entries.filter(is_published=True).exists() if entries.exists() else False
+    semester_is_enabled = (selected_semester not in disabled_sems)
 
     # Fetch previous timetable versions saved forever
     previous_versions_qs = PublishedTimetableVersion.objects.filter(
@@ -4802,22 +5437,38 @@ def hod_published_timetables(request):
         previous_timetable_versions.append(ver)
 
     active_ver = previous_versions_qs.filter(is_active=True).first() or previous_versions_qs.first()
-    current_from_date = active_ver.from_date if (active_ver and active_ver.from_date) else datetime.date.today()
-    current_to_date = active_ver.to_date if (active_ver and active_ver.to_date) else (current_from_date + datetime.timedelta(days=150))
+    entry_with_from = entries.filter(from_date__isnull=False).first()
+    entry_with_to = entries.filter(to_date__isnull=False).first()
+    sem_setting = SemesterSetting.objects.filter(semester=selected_semester).first()
+    sem_setting_matches_ay = bool(sem_setting and (not sem_setting.academic_year or sem_setting.academic_year == selected_academic_year))
+
+    current_from_date = (
+        (active_ver.from_date if active_ver else None)
+        or (entry_with_from.from_date if entry_with_from else None)
+        or (sem_setting.from_date if sem_setting_matches_ay else None)
+        or datetime.date.today()
+    )
+    stored_to_date = (
+        (active_ver.to_date if active_ver else None)
+        or (entry_with_to.to_date if entry_with_to else None)
+        or (sem_setting.to_date if sem_setting_matches_ay else None)
+    )
+    current_to_date = stored_to_date or (current_from_date + datetime.timedelta(days=150))
+    semester_is_expired = bool(stored_to_date and stored_to_date < today_date_val and entries.exists())
 
     days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday']
     timetable_data = {day: [None]*7 for day in days}
 
     class BatchBlock:
-        def __init__(self, e1, e2):
+        def __init__(self, e1, e2, slot_code='LAB_SESSION'):
             self.is_batch = True
             self.A = e1 if e1.batch == 'A' else e2
             self.B = e2 if e2.batch == 'B' else e1
             self.staff = None
             class DummySubj:
-                id = 'BATCHED'
+                id = slot_code
                 subject_type = 'Lab'
-                code = e1.subject.code if e1.subject and e2.subject and e1.subject.id == e2.subject.id else "LAB"
+                code = slot_code
                 name = e1.subject.name if e1.subject and e2.subject and e1.subject.id == e2.subject.id else "Lab Session"
             self.subject = DummySubj()
 
@@ -4927,10 +5578,10 @@ def hod_published_timetables(request):
     subjects_list = list(Subject.objects.filter(semester=selected_semester).order_by('code'))
     all_staff = Staff.objects.filter(is_active=True).order_by('name')
 
-    # Build faculty occupancy map for conflict detection across ALL semesters for the selected academic year
+    # Build faculty occupancy map for conflict detection across enabled semesters for the selected academic year
     all_academic_entries = Timetable.objects.filter(
         academic_year=selected_academic_year
-    ).select_related('staff', 'subject', 'subject__staff', 'subject__staff_batch_b')
+    ).exclude(semester__in=disabled_sems).select_related('staff', 'subject', 'subject__staff', 'subject__staff_batch_b')
 
     faculty_occupancy = {}
     for entry in all_academic_entries:
@@ -5003,6 +5654,24 @@ def hod_published_timetables(request):
                     if curr is None or curr.batch != selected_batch:
                         edit_timetable_data[entry.day][entry.period-1] = entry
 
+    if selected_batch == 'All':
+        for d in days:
+            idx = 0
+            while idx < 7:
+                cell = edit_timetable_data[d][idx]
+                if getattr(cell, 'is_batch', False):
+                    run_end = idx + 1
+                    while run_end < 7 and getattr(edit_timetable_data[d][run_end], 'is_batch', False):
+                        run_end += 1
+                    run_len = run_end - idx
+                    slot_code = 'LAB_SESSION_2H' if run_len == 2 else 'LAB_SESSION'
+                    for k in range(idx, run_end):
+                        edit_timetable_data[d][k].subject.id = slot_code
+                        edit_timetable_data[d][k].subject.code = slot_code
+                    idx = run_end
+                else:
+                    idx += 1
+
     edit_timetable_rows = [(day, edit_timetable_data[day]) for day in days]
 
     # Build context for Tab 3: Lab Batch Assignments
@@ -5024,6 +5693,9 @@ def hod_published_timetables(request):
         'semesters_summary': semesters_summary,
         'timetable_rows': timetable_rows,
         'semester_is_published': semester_is_published,
+        'semester_is_enabled': semester_is_enabled,
+        'semester_is_expired': semester_is_expired,
+        'stored_to_date': stored_to_date,
         'subject_allocation_list': subject_allocation_list,
         'total_entries_count': entries.count(),
         'semesters': range(1, 9),
@@ -5064,6 +5736,26 @@ def toggle_publish_timetable(request, semester):
         
     currently_published = entries.filter(is_published=True).exists()
     new_state = not currently_published
+
+    if new_state:
+        from .models import PublishedTimetableVersion, SemesterSetting
+        today_date_val = timezone.localtime(timezone.now()).date()
+        active_ver = PublishedTimetableVersion.objects.filter(academic_year=academic_year, semester=semester, is_active=True).first()
+        latest_ver = active_ver or PublishedTimetableVersion.objects.filter(academic_year=academic_year, semester=semester).first()
+        entry_to = entries.filter(to_date__isnull=False).values_list('to_date', flat=True).first()
+        sem_setting = SemesterSetting.objects.filter(semester=semester).first()
+        effective_to = (
+            entry_to
+            or (latest_ver.to_date if latest_ver else None)
+            or (sem_setting.to_date if (sem_setting and (not sem_setting.academic_year or sem_setting.academic_year == academic_year)) else None)
+        )
+        if effective_to and effective_to < today_date_val:
+            messages.error(
+                request,
+                f"Cannot publish Semester {semester}: Effective To Date ({effective_to.strftime('%d-%b-%Y')}) has already passed. Update the Effective Dates first."
+            )
+            return redirect(f'/staffs/hod/published-timetables/?academic_year={academic_year}&semester={semester}')
+
     entries.update(is_published=new_state)
     
     if new_state:
@@ -5108,16 +5800,25 @@ def my_timetable(request):
     asst_lab_short_names = list(asst_labs.values_list('short_name', flat=True))
     all_asst_names = [n for n in (asst_lab_names + asst_lab_short_names) if n]
 
-    # Fetch entries assigned to this staff member directly, via subject, or as Lab Assistant
-    entries = list(Timetable.objects.filter(
-        Q(staff=staff) | 
-        Q(subject__staff=staff) | 
-        Q(subject__staff_batch_b=staff) | 
-        Q(subject__subject_type='Lab', subject__assistant_staff=staff) |
-        Q(subject__subject_type='Lab', subject__assistant_staff_batch_b=staff) |
-        Q(subject__subject_type='Lab', subject__lab__assistant_staff=staff) |
-        Q(subject__subject_type='Lab', subject__lab_id__in=asst_lab_ids) |
-        Q(subject__subject_type='Lab', subject__location_name__in=all_asst_names)
+    from .utils import filter_active_timetable_qs
+    today_date_val = timezone.localtime(timezone.now()).date()
+
+    # Fetch active published entries assigned to this staff member directly, via subject, or as Lab Assistant
+    entries = list(filter_active_timetable_qs(
+        Timetable.objects.filter(
+            Q(staff=staff) | 
+            Q(subject__staff=staff) | 
+            Q(subject__staff_batch_b=staff) | 
+            Q(subject__subject_type='Lab', subject__assistant_staff=staff) |
+            Q(subject__subject_type='Lab', subject__assistant_staff_batch_b=staff) |
+            Q(subject__subject_type='Lab', subject__lab__assistant_staff=staff) |
+            Q(subject__subject_type='Lab', subject__lab_id__in=asst_lab_ids) |
+            Q(subject__subject_type='Lab', subject__location_name__in=all_asst_names)
+        ),
+        target_date=today_date_val,
+        require_published=True,
+        check_dates=True,
+        check_semester_enabled=True,
     ).select_related('subject', 'subject__staff', 'subject__staff_batch_b', 'subject__assistant_staff', 'subject__assistant_staff_batch_b', 'subject__lab', 'subject__lab__assistant_staff').distinct())
 
     days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday']
@@ -5454,6 +6155,146 @@ def update_leave_status(request, request_id):
 
 # --- Staff Leave System (Staff -> HOD) ---
 
+def _get_leave_class_coverage(staff, start_date, end_date):
+    """
+    Checks scheduled Timetable classes for `staff` between `start_date` and `end_date` (inclusive)
+    and inspects whether each period has an Hour Swap or Substitution arranged.
+    """
+    import datetime
+    from .models import Timetable, StaffHourSwapRequest, ClassSubstitutionRequest
+    from .utils import get_effective_day_order
+
+    if not staff or not start_date or not end_date or end_date < start_date:
+        return {
+            'total_classes': 0,
+            'covered_count': 0,
+            'pending_count': 0,
+            'uncovered_count': 0,
+            'slots': [],
+            'first_uncovered_date': '',
+        }
+
+    # Cap scan window to 60 days for safety
+    effective_end = min(end_date, start_date + datetime.timedelta(days=59))
+
+    from .utils import filter_active_timetable_qs
+    tt_by_day = {}
+    tt_entries = filter_active_timetable_qs(
+        Timetable.objects.filter(_staff_tt_q(staff), subject__isnull=False),
+        require_published=True,
+        check_dates=False,
+        check_semester_enabled=True,
+    ).select_related('subject').order_by('period')
+    for entry in tt_entries:
+        tt_by_day.setdefault(entry.day, []).append(entry)
+
+    swaps = StaffHourSwapRequest.objects.filter(
+        requester=staff,
+        swap_type='temporary',
+        requester_date__gte=start_date,
+        requester_date__lte=effective_end,
+        status__in=['Pending', 'Approved']
+    ).select_related('target_staff', 'requester_subject')
+    swap_map = {(s.requester_date, s.requester_period): s for s in swaps}
+
+    subs = ClassSubstitutionRequest.objects.filter(
+        requester=staff,
+        date__gte=start_date,
+        date__lte=effective_end,
+        status__in=['Pending', 'Approved']
+    ).select_related('substitute', 'subject')
+    sub_map = {(sb.date, sb.period): sb for sb in subs}
+
+    slots = []
+    covered_count = 0
+    pending_count = 0
+    uncovered_count = 0
+    first_uncovered_date = ''
+
+    cur = start_date
+    while cur <= effective_end:
+        eff_day, is_holiday, _, _ = get_effective_day_order(cur)
+        if not is_holiday and eff_day in ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday']:
+            for tt in tt_by_day.get(eff_day, []):
+                if (tt.from_date and cur < tt.from_date) or (tt.to_date and cur > tt.to_date):
+                    continue
+                key = (cur, tt.period)
+                swap_obj = swap_map.get(key)
+                sub_obj = sub_map.get(key)
+
+                if swap_obj:
+                    if swap_obj.status == 'Approved':
+                        cov_status = 'swap_approved'
+                        cov_label = f"HR Swap Approved ({swap_obj.target_staff.name})"
+                        covered_count += 1
+                    else:
+                        cov_status = 'swap_pending'
+                        cov_label = f"HR Swap Pending ({swap_obj.target_staff.name})"
+                        pending_count += 1
+                elif sub_obj:
+                    if sub_obj.status == 'Approved':
+                        cov_status = 'sub_approved'
+                        cov_label = f"Alternate Approved ({sub_obj.substitute.name})"
+                        covered_count += 1
+                    else:
+                        cov_status = 'sub_pending'
+                        cov_label = f"Alternate Pending ({sub_obj.substitute.name})"
+                        pending_count += 1
+                else:
+                    cov_status = 'uncovered'
+                    cov_label = "No HR Swap"
+                    uncovered_count += 1
+                    if not first_uncovered_date:
+                        first_uncovered_date = cur.strftime('%Y-%m-%d')
+
+                slots.append({
+                    'date': cur.strftime('%Y-%m-%d'),
+                    'date_display': cur.strftime('%d-%b-%Y'),
+                    'day': eff_day,
+                    'period': tt.period,
+                    'subject_code': tt.subject.code if tt.subject else '',
+                    'subject_name': tt.subject.name if tt.subject else '',
+                    'semester': tt.semester,
+                    'status': cov_status,
+                    'label': cov_label,
+                })
+        cur += datetime.timedelta(days=1)
+
+    return {
+        'total_classes': len(slots),
+        'covered_count': covered_count,
+        'pending_count': pending_count,
+        'uncovered_count': uncovered_count,
+        'slots': slots,
+        'first_uncovered_date': first_uncovered_date,
+    }
+
+
+def check_leave_coverage(request):
+    """JSON endpoint returning HR swap / class coverage status for a staff leave date range."""
+    from django.http import JsonResponse
+    import datetime
+
+    if 'staff_id' not in request.session:
+        return JsonResponse({'error': 'Authentication required'}, status=401)
+
+    staff = get_object_or_404(Staff, staff_id=request.session['staff_id'])
+    start_str = request.GET.get('start_date', '').strip()
+    end_str = request.GET.get('end_date', '').strip()
+
+    try:
+        start_d = datetime.datetime.strptime(start_str, '%Y-%m-%d').date()
+        end_d = datetime.datetime.strptime(end_str, '%Y-%m-%d').date()
+    except ValueError:
+        return JsonResponse({'error': 'Invalid date format'}, status=400)
+
+    if end_d < start_d:
+        return JsonResponse({'error': 'End date cannot be before start date.'}, status=400)
+
+    summary = _get_leave_class_coverage(staff, start_d, end_d)
+    return JsonResponse(summary)
+
+
 def staff_apply_leave(request):
     """View for staff to apply for leave."""
     if 'staff_id' not in request.session:
@@ -5462,14 +6303,24 @@ def staff_apply_leave(request):
     staff = Staff.objects.get(staff_id=request.session['staff_id'])
     from .forms import StaffLeaveRequestForm
     from .models import StaffLeaveRequest
+    from django.urls import reverse
     
     if request.method == 'POST':
-        form = StaffLeaveRequestForm(request.POST, staff=staff)
+        form = StaffLeaveRequestForm(request.POST, request.FILES, staff=staff)
         if form.is_valid():
             leave_request = form.save(commit=False)
             leave_request.staff = staff
             leave_request.save()
-            messages.success(request, 'Leave request submitted to HOD.')
+
+            coverage = _get_leave_class_coverage(staff, leave_request.start_date, leave_request.end_date)
+            if coverage['uncovered_count'] > 0:
+                messages.warning(
+                    request,
+                    f"Leave request submitted to HOD. Reminder: {coverage['uncovered_count']} scheduled class(es) "
+                    f"still do not have an HR swap arranged."
+                )
+            else:
+                messages.success(request, 'Leave request submitted to HOD.')
 
             # Notify HOD
             hod_staff = Staff.objects.filter(Q(role__icontains='HOD') | Q(secondary_roles__icontains='HOD')).first()
@@ -5477,11 +6328,17 @@ def staff_apply_leave(request):
                 hod_staff = Staff.objects.filter(role='HOD').first()
             if hod_staff and hod_staff != staff:
                 from .utils import send_staff_notification
+                cov_note = ""
+                if coverage['total_classes'] > 0:
+                    if coverage['uncovered_count'] > 0:
+                        cov_note = f" HR Swap note: {coverage['uncovered_count']} of {coverage['total_classes']} class(es) have no HR swap yet."
+                    else:
+                        cov_note = f" All {coverage['total_classes']} class(es) have HR swap/alternate arranged."
                 send_staff_notification(
                     hod_staff,
-                    "✈️ New Faculty Leave Request",
-                    f"{staff.name} applied for {leave_request.get_leave_type_display()} leave from {leave_request.start_date} to {leave_request.end_date}.",
-                    url="/staffs/hod/leave-dashboard/",
+                    "New Faculty Leave Request",
+                    f"{staff.name} applied for {leave_request.get_leave_type_display()} leave from {leave_request.start_date} to {leave_request.end_date}.{cov_note}",
+                    url=reverse('staffs:hod_leave_dashboard'),
                     notification_type='leave'
                 )
 
@@ -5541,7 +6398,7 @@ def staff_leave_history(request):
     return render(request, 'staff/my_leave_history.html', {'staff': staff, 'leaves': leaves})
 
 def hod_leave_dashboard(request):
-    """HOD view to see all staff leave requests."""
+    """HOD view to see all staff leave requests with class coverage / HR swap status."""
     if 'staff_id' not in request.session:
         return redirect('staffs:stafflogin')
         
@@ -5555,7 +6412,9 @@ def hod_leave_dashboard(request):
     from .models import StaffLeaveRequest
     
     # pending requests
-    pending_leaves = StaffLeaveRequest.objects.filter(status='Pending').order_by('created_at')
+    pending_leaves = list(StaffLeaveRequest.objects.filter(status='Pending').select_related('staff').order_by('created_at'))
+    for req in pending_leaves:
+        req.coverage = _get_leave_class_coverage(req.staff, req.start_date, req.end_date)
     
     return render(request, 'staff/hod_leave_dashboard.html', {
         'staff': current_staff,
@@ -6217,8 +7076,12 @@ def manage_substitutions(request):
         
     day_name = selected_date.strftime('%A')
     
-    # Get regular classes
-    my_timetable = Timetable.objects.filter(staff=staff, day=day_name).order_by('period')
+    from .utils import filter_active_timetable_qs
+    # Get regular classes (excluding disabled semesters, unpublished drafts, and out-of-range dates)
+    my_timetable = filter_active_timetable_qs(
+        Timetable.objects.filter(staff=staff, day=day_name),
+        target_date=selected_date,
+    ).order_by('period')
     
     # Get existing requests for this date
     existing_requests = ClassSubstitutionRequest.objects.filter(requester=staff, date=selected_date)
@@ -6359,17 +7222,21 @@ def assigned_substitutions(request):
     """View assigned substitution classes for the logged-in staff."""
     import datetime
     from .models import ClassSubstitutionRequest
+    from .utils import get_calendar_holiday_dates
     if 'staff_id' not in request.session:
         return redirect('staffs:stafflogin')
 
     staff = get_object_or_404(Staff, staff_id=request.session['staff_id'])
-    
+
     today = datetime.date.today()
+    holiday_dates = get_calendar_holiday_dates()
     # Get all approved requests where this staff is the substitute
-    assigned_classes = ClassSubstitutionRequest.objects.filter(
+    assigned_classes = list(ClassSubstitutionRequest.objects.filter(
         substitute=staff,
         status='Approved'
-    ).order_by('-date', 'period') # Newest first
+    ).order_by('-date', 'period')) # Newest first
+    for req_obj in assigned_classes:
+        req_obj.is_holiday = req_obj.date in holiday_dates
 
     return render(request, 'staff/assigned_substitutions.html', {
         'staff': staff,
@@ -6378,8 +7245,96 @@ def assigned_substitutions(request):
     })
 
 
+def _get_effective_tt_staff(tt_entry):
+    """Returns the effective Staff assigned to a Timetable entry."""
+    if not tt_entry:
+        return None
+    if tt_entry.staff:
+        return tt_entry.staff
+    if tt_entry.subject:
+        if tt_entry.batch == 'B' and tt_entry.subject.staff_batch_b:
+            return tt_entry.subject.staff_batch_b
+        return tt_entry.subject.staff
+    return None
+
+
+def _staff_tt_q(staff_obj):
+    """Q filter matching Timetable entries owned by staff_obj directly or via subject fallback."""
+    return (
+        Q(staff=staff_obj) |
+        Q(staff__isnull=True, subject__staff=staff_obj) |
+        Q(staff__isnull=True, subject__staff_batch_b=staff_obj)
+    )
+
+
+def _validate_permanent_swap(requester, target_staff, req_tt, target_tt):
+    """Validates whether two Timetable slots can be permanently swapped mutually."""
+    from .models import SemesterSetting
+    if not req_tt or not req_tt.subject:
+        return "Your selected timetable slot does not exist or has no subject assigned."
+    if not target_tt or not target_tt.subject:
+        return "The partner faculty member's selected timetable slot does not exist or has no subject assigned."
+    if not SemesterSetting.is_semester_enabled(req_tt.semester):
+        return f"Semester {req_tt.semester} is currently disabled."
+    if not SemesterSetting.is_semester_enabled(target_tt.semester):
+        return f"Semester {target_tt.semester} is currently disabled."
+    if requester == target_staff:
+        return "You cannot swap timetable hours with yourself."
+    if req_tt.id == target_tt.id:
+        return "Both selected timetable slots are identical."
+
+    req_owner = _get_effective_tt_staff(req_tt)
+    target_owner = _get_effective_tt_staff(target_tt)
+    if req_owner != requester:
+        return f"You are no longer assigned to {req_tt.day} Period {req_tt.period} (Sem {req_tt.semester})."
+    if target_owner != target_staff:
+        return f"{target_staff.name} is no longer assigned to {target_tt.day} Period {target_tt.period} (Sem {target_tt.semester})."
+
+    if req_tt.academic_year != target_tt.academic_year:
+        return f"Academic year mismatch ({req_tt.academic_year} vs {target_tt.academic_year}). Permanent swaps require the same academic year."
+    if req_tt.semester != target_tt.semester:
+        return (
+            f"Semester mismatch (Sem {req_tt.semester} vs Sem {target_tt.semester}). "
+            f"Permanent timetable swaps are only allowed within the same semester."
+        )
+    if req_tt.batch != target_tt.batch:
+        return (
+            f"Batch mismatch (Batch {req_tt.batch} vs Batch {target_tt.batch}). "
+            f"Both slots must apply to the same batch."
+        )
+    if req_tt.day == target_tt.day and req_tt.period == target_tt.period:
+        return "Both selected slots are already on the same day and period."
+
+    disabled_sems = SemesterSetting.get_disabled_semesters()
+    req_clash = Timetable.objects.filter(
+        academic_year=req_tt.academic_year,
+        day=target_tt.day,
+        period=target_tt.period
+    ).exclude(semester__in=disabled_sems).filter(_staff_tt_q(requester)).exclude(id__in=[req_tt.id, target_tt.id]).select_related('subject').first()
+    if req_clash:
+        clash_code = req_clash.subject.code if req_clash.subject else "another class"
+        return (
+            f"Schedule conflict: {requester.name} already has {clash_code} (Sem {req_clash.semester}) "
+            f"on {target_tt.day} Period {target_tt.period}."
+        )
+
+    target_clash = Timetable.objects.filter(
+        academic_year=target_tt.academic_year,
+        day=req_tt.day,
+        period=req_tt.period
+    ).exclude(semester__in=disabled_sems).filter(_staff_tt_q(target_staff)).exclude(id__in=[req_tt.id, target_tt.id]).select_related('subject').first()
+    if target_clash:
+        clash_code = target_clash.subject.code if target_clash.subject else "another class"
+        return (
+            f"Schedule conflict: {target_staff.name} already has {clash_code} (Sem {target_clash.semester}) "
+            f"on {req_tt.day} Period {req_tt.period}."
+        )
+
+    return None
+
+
 def manage_hour_swaps(request):
-    """View for staff to request mutual hour (period) swaps across dates with another staff member."""
+    """View for staff to request temporary (date-specific) or permanent (weekly timetable) mutual hour swaps."""
     if 'staff_id' not in request.session:
         return redirect('staffs:stafflogin')
     
@@ -6394,16 +7349,45 @@ def manage_hour_swaps(request):
         selected_date = datetime.datetime.strptime(req_date_str, '%Y-%m-%d').date()
     except ValueError:
         selected_date = datetime.date.today()
-        
+
+    initial_mode = 'permanent' if request.GET.get('mode') == 'permanent' else 'temporary'
     day_name = selected_date.strftime('%A')
     
-    # My scheduled classes on Date 1
-    my_timetable = Timetable.objects.filter(staff=staff, day=day_name).select_related('subject').order_by('period')
+    from .utils import filter_active_timetable_qs
+    today_date_val = timezone.localtime(timezone.now()).date()
+
+    # My scheduled classes on Date 1 (temporary mode) and across the entire week (permanent mode)
+    my_timetable = filter_active_timetable_qs(
+        Timetable.objects.filter(
+            _staff_tt_q(staff),
+            day=day_name,
+            subject__isnull=False
+        ),
+        target_date=selected_date,
+    ).select_related('subject').order_by('period')
+
+    day_order_map = {'Monday': 1, 'Tuesday': 2, 'Wednesday': 3, 'Thursday': 4, 'Friday': 5}
+    my_weekly_timetable = list(
+        filter_active_timetable_qs(
+            Timetable.objects.filter(
+                _staff_tt_q(staff),
+                subject__isnull=False
+            ),
+            target_date=today_date_val,
+        ).select_related('subject').order_by('semester', 'period')
+    )
+    my_weekly_timetable.sort(key=lambda e: (day_order_map.get(e.day, 9), e.period, e.semester))
     
-    # Sent and received hour swaps for selected_date
-    from django.db.models import Q
-    swaps_sent = StaffHourSwapRequest.objects.filter(requester=staff, requester_date=selected_date).select_related('target_staff', 'requester_subject', 'target_subject')
-    swaps_received = StaffHourSwapRequest.objects.filter(target_staff=staff, target_date=selected_date).select_related('requester', 'requester_subject', 'target_subject')
+    # Sent and received temporary swaps for selected_date, plus recent permanent swaps sent
+    swaps_sent = StaffHourSwapRequest.objects.filter(
+        requester=staff, swap_type='temporary', requester_date=selected_date
+    ).select_related('target_staff', 'requester_subject', 'target_subject')
+    swaps_received = StaffHourSwapRequest.objects.filter(
+        target_staff=staff, swap_type='temporary', target_date=selected_date
+    ).select_related('requester', 'requester_subject', 'target_subject')
+    permanent_swaps_sent = StaffHourSwapRequest.objects.filter(
+        requester=staff, swap_type='permanent'
+    ).select_related('target_staff', 'requester_subject', 'target_subject').order_by('-created_at')[:10]
     
     # All active other staff members
     other_staff = Staff.objects.filter(is_active=True).exclude(staff_id=staff.staff_id).order_by('name')
@@ -6411,11 +7395,17 @@ def manage_hour_swaps(request):
     # Build complete weekly schedule map for all other staff by day of week (Monday..Friday)
     # Structure: { staff_id: { "Monday": [...], "Tuesday": [...], ... } }
     staff_weekly_schedules = {}
-    all_other_tt = Timetable.objects.exclude(staff=staff).select_related('staff', 'subject')
+    all_other_tt = filter_active_timetable_qs(
+        Timetable.objects.filter(subject__isnull=False),
+        target_date=today_date_val,
+    ).select_related(
+        'staff', 'subject', 'subject__staff', 'subject__staff_batch_b'
+    ).order_by('period')
     for tt in all_other_tt:
-        if not tt.staff_id:
+        eff_staff = _get_effective_tt_staff(tt)
+        if not eff_staff or eff_staff.staff_id == staff.staff_id:
             continue
-        sid = tt.staff_id
+        sid = eff_staff.staff_id
         if sid not in staff_weekly_schedules:
             staff_weekly_schedules[sid] = {}
         d_name = tt.day
@@ -6423,11 +7413,15 @@ def manage_hour_swaps(request):
             staff_weekly_schedules[sid][d_name] = []
         
         staff_weekly_schedules[sid][d_name].append({
+            'tt_id': tt.id,
+            'day': tt.day,
             'period': tt.period,
             'subject_id': tt.subject.id if tt.subject else None,
             'subject_name': tt.subject.name if tt.subject else 'Free Period',
             'subject_code': tt.subject.code if tt.subject else '',
             'semester': tt.semester,
+            'batch': tt.batch,
+            'academic_year': tt.academic_year,
         })
             
     staff_weekly_schedules_json = json.dumps(staff_weekly_schedules)
@@ -6457,33 +7451,69 @@ def manage_hour_swaps(request):
             target_day_name = target_date_obj.strftime('%A')
             
             # Find requester's subject for requester_date (req_period)
-            req_tt = Timetable.objects.filter(staff=staff, day=req_day_name, period=req_period).first()
+            req_tt = filter_active_timetable_qs(
+                Timetable.objects.filter(_staff_tt_q(staff), day=req_day_name, period=req_period, subject__isnull=False),
+                target_date=requester_date_obj,
+            ).first()
             if not req_tt or not req_tt.subject:
-                messages.error(request, f"You do not have a scheduled class on Period {req_period} ({req_day_name}) to swap.")
+                messages.error(request, f"You do not have an active scheduled class on Period {req_period} ({req_day_name}) to swap.")
                 return redirect(f'/staffs/hour-swap/manage/?date={selected_date}')
             
             # Find target staff's subject for target_date (target_period)
-            target_tt = Timetable.objects.filter(staff=target_staff, day=target_day_name, period=target_period).first()
+            target_tt = filter_active_timetable_qs(
+                Timetable.objects.filter(_staff_tt_q(target_staff), day=target_day_name, period=target_period, subject__isnull=False),
+                target_date=target_date_obj,
+            ).first()
             if not target_tt or not target_tt.subject:
-                messages.error(request, f"{target_staff.name} does not have a scheduled class on Period {target_period} ({target_day_name}) to swap with.")
+                messages.error(request, f"{target_staff.name} does not have an active scheduled class on Period {target_period} ({target_day_name}) to swap with.")
                 return redirect(f'/staffs/hour-swap/manage/?date={selected_date}')
             
-            # Create or update swap request
-            swap_obj, created = StaffHourSwapRequest.objects.update_or_create(
+            # Create or update pending temporary swap request
+            swap_obj = StaffHourSwapRequest.objects.filter(
                 requester=staff,
+                swap_type='temporary',
                 requester_date=requester_date_obj,
                 requester_period=req_period,
-                defaults={
-                    'target_staff': target_staff,
-                    'requester_subject': req_tt.subject,
-                    'target_date': target_date_obj,
-                    'target_period': target_period,
-                    'target_subject': target_tt.subject,
-                    'reason': reason,
-                    'attendance_credit': attendance_credit,
-                    'status': 'Pending'
-                }
-            )
+                status='Pending'
+            ).first()
+            if swap_obj:
+                swap_obj.target_staff = target_staff
+                swap_obj.requester_day = req_day_name
+                swap_obj.requester_subject = req_tt.subject
+                swap_obj.requester_timetable = req_tt
+                swap_obj.target_date = target_date_obj
+                swap_obj.target_day = target_day_name
+                swap_obj.target_period = target_period
+                swap_obj.target_subject = target_tt.subject
+                swap_obj.target_timetable = target_tt
+                swap_obj.academic_year = req_tt.academic_year
+                swap_obj.semester = req_tt.semester
+                swap_obj.batch = req_tt.batch
+                swap_obj.reason = reason
+                swap_obj.attendance_credit = attendance_credit
+                swap_obj.save()
+            else:
+                swap_obj = StaffHourSwapRequest.objects.create(
+                    swap_type='temporary',
+                    requester=staff,
+                    target_staff=target_staff,
+                    requester_date=requester_date_obj,
+                    requester_day=req_day_name,
+                    requester_period=req_period,
+                    requester_subject=req_tt.subject,
+                    requester_timetable=req_tt,
+                    target_date=target_date_obj,
+                    target_day=target_day_name,
+                    target_period=target_period,
+                    target_subject=target_tt.subject,
+                    target_timetable=target_tt,
+                    academic_year=req_tt.academic_year,
+                    semester=req_tt.semester,
+                    batch=req_tt.batch,
+                    reason=reason,
+                    attendance_credit=attendance_credit,
+                    status='Pending'
+                )
             
             from .utils import send_staff_notification
             from django.conf import settings
@@ -6494,9 +7524,10 @@ def manage_hour_swaps(request):
             
             send_staff_notification(
                 target_staff, 
-                "🔄 Hour Swap Request", 
+                "Mutual Hour Swap Request", 
                 f"{staff.name} requested to swap Period {req_period} ({req_tt.subject.code}) on {requester_date_obj} with your Period {target_period} ({target_tt.subject.code}) on {target_date_obj}.",
-                url="/staffs/hour-swap/incoming/"
+                url="/staffs/hour-swap/incoming/",
+                notification_type='hour_swap'
             )
             try:
                 send_mail(
@@ -6513,94 +7544,355 @@ def manage_hour_swaps(request):
                 pass
                 
             return redirect(f'/staffs/hour-swap/manage/?date={selected_date}')
+
+        elif action == 'request_permanent_swap':
+            req_tt_id = request.POST.get('requester_timetable_id')
+            target_staff_id = request.POST.get('target_staff_id')
+            target_tt_id = request.POST.get('target_timetable_id')
+            reason = request.POST.get('reason', '').strip()
+
+            if not req_tt_id or not target_staff_id or not target_tt_id:
+                messages.error(request, "Please select your weekly slot, the partner faculty member, and their weekly slot.")
+                return redirect(f'/staffs/hour-swap/manage/?date={selected_date}&mode=permanent')
+
+            req_tt = Timetable.objects.select_related('subject', 'staff').filter(id=req_tt_id).first()
+            target_staff = get_object_or_404(Staff, staff_id=target_staff_id)
+            target_tt = Timetable.objects.select_related('subject', 'staff').filter(id=target_tt_id).first()
+
+            validation_error = _validate_permanent_swap(staff, target_staff, req_tt, target_tt)
+            if validation_error:
+                messages.error(request, validation_error)
+                return redirect(f'/staffs/hour-swap/manage/?date={selected_date}&mode=permanent')
+
+            existing_pending = StaffHourSwapRequest.objects.filter(
+                swap_type='permanent',
+                requester=staff,
+                target_staff=target_staff,
+                requester_timetable=req_tt,
+                target_timetable=target_tt,
+                status='Pending'
+            ).first()
+            if existing_pending:
+                existing_pending.reason = reason
+                existing_pending.save(update_fields=['reason', 'updated_at'])
+                messages.info(request, "An identical permanent swap request is already pending; your note has been updated.")
+                return redirect(f'/staffs/hour-swap/manage/?date={selected_date}&mode=permanent')
+
+            StaffHourSwapRequest.objects.create(
+                swap_type='permanent',
+                requester=staff,
+                target_staff=target_staff,
+                requester_date=None,
+                requester_day=req_tt.day,
+                requester_period=req_tt.period,
+                requester_subject=req_tt.subject,
+                requester_timetable=req_tt,
+                target_date=None,
+                target_day=target_tt.day,
+                target_period=target_tt.period,
+                target_subject=target_tt.subject,
+                target_timetable=target_tt,
+                academic_year=req_tt.academic_year,
+                semester=req_tt.semester,
+                batch=req_tt.batch,
+                reason=reason,
+                status='Pending',
+            )
+
+            from .utils import send_staff_notification
+            from django.conf import settings
+            from django.core.mail import send_mail
+
+            messages.success(
+                request,
+                f"Permanent Timetable Swap request sent to {target_staff.name} (Sem {req_tt.semester}: "
+                f"{req_tt.day} P{req_tt.period} <-> {target_tt.day} P{target_tt.period})."
+            )
+
+            send_staff_notification(
+                target_staff,
+                f"Permanent Timetable Swap Request (Sem {req_tt.semester})",
+                f"{staff.name} proposed a permanent weekly swap for Sem {req_tt.semester}: "
+                f"their {req_tt.day} P{req_tt.period} ({req_tt.subject.code}) <-> "
+                f"your {target_tt.day} P{target_tt.period} ({target_tt.subject.code}).",
+                url="/staffs/hour-swap/incoming/",
+                notification_type='permanent_swap'
+            )
+            if target_staff.email:
+                try:
+                    send_mail(
+                        f"Permanent Timetable Swap Request - Sem {req_tt.semester}",
+                        f"Hello {target_staff.name},\n\n{staff.name} has requested a permanent weekly timetable swap for Semester {req_tt.semester} ({req_tt.academic_year}):\n"
+                        f"- {staff.name}'s current slot: {req_tt.day} Period {req_tt.period} ({req_tt.subject.code} - {req_tt.subject.name})\n"
+                        f"- Your current slot: {target_tt.day} Period {target_tt.period} ({target_tt.subject.code} - {target_tt.subject.name})\n\n"
+                        f"If you accept, {staff.name} will take {target_tt.day} Period {target_tt.period} permanently, "
+                        f"you will take {req_tt.day} Period {req_tt.period} permanently, and the Timetable Incharge will be notified.\n\n"
+                        f"Review here: http://127.0.0.1:8000/staffs/hour-swap/incoming/",
+                        settings.DEFAULT_FROM_EMAIL,
+                        [target_staff.email],
+                        fail_silently=True
+                    )
+                except Exception:
+                    pass
+
+            return redirect(f'/staffs/hour-swap/manage/?date={selected_date}&mode=permanent')
             
         elif action == 'cancel_swap':
             swap_id = request.POST.get('swap_id')
             swap_req = get_object_or_404(StaffHourSwapRequest, id=swap_id, requester=staff)
-            swap_req.delete()
-            messages.success(request, "Hour Swap request cancelled.")
+            if swap_req.status != 'Pending':
+                messages.error(request, "Only pending swap requests can be cancelled.")
+            else:
+                mode_q = '&mode=permanent' if swap_req.swap_type == 'permanent' else ''
+                swap_req.delete()
+                messages.success(request, "Swap request cancelled.")
+                return redirect(f'/staffs/hour-swap/manage/?date={selected_date}{mode_q}')
             return redirect(f'/staffs/hour-swap/manage/?date={selected_date}')
             
     # All historical swaps for this staff
     swap_history = StaffHourSwapRequest.objects.filter(
         Q(requester=staff) | Q(target_staff=staff)
-    ).select_related('requester', 'target_staff', 'requester_subject', 'target_subject').order_by('-requester_date', '-created_at')[:25]
+    ).select_related('requester', 'target_staff', 'requester_subject', 'target_subject').order_by('-created_at', '-requester_date')[:25]
 
     return render(request, 'staff/manage_hour_swaps.html', {
         'staff': staff,
         'selected_date': selected_date,
         'day_name': day_name,
+        'initial_mode': initial_mode,
         'my_timetable': my_timetable,
+        'my_weekly_timetable': my_weekly_timetable,
         'other_staff': other_staff,
         'swaps_sent': swaps_sent,
         'swaps_received': swaps_received,
+        'permanent_swaps_sent': permanent_swaps_sent,
         'swap_history': swap_history,
         'staff_weekly_schedules_json': staff_weekly_schedules_json,
     })
 
 
 def incoming_hour_swaps(request):
-    """View for target staff to see incoming hour swap requests and accept/reject."""
+    """View for target staff to see incoming temporary & permanent hour swap requests and accept/reject."""
     if 'staff_id' not in request.session:
         return redirect('staffs:stafflogin')
         
     staff = get_object_or_404(Staff, staff_id=request.session['staff_id'])
-    from .models import StaffHourSwapRequest
+    from .models import StaffHourSwapRequest, Timetable, PublishedTimetableVersion
+    from django.db import transaction
     from django.db.models import Q
     
-    incoming_requests = StaffHourSwapRequest.objects.filter(target_staff=staff, status='Pending').select_related('requester', 'requester_subject', 'target_subject').order_by('requester_date', 'requester_period')
-    history = StaffHourSwapRequest.objects.filter(Q(target_staff=staff) | Q(requester=staff)).exclude(status='Pending').select_related('requester', 'target_staff', 'requester_subject', 'target_subject').order_by('-requester_date', '-updated_at')
+    incoming_requests = StaffHourSwapRequest.objects.filter(
+        target_staff=staff, status='Pending'
+    ).select_related('requester', 'requester_subject', 'target_subject', 'requester_timetable', 'target_timetable').order_by('-created_at')
+    history = StaffHourSwapRequest.objects.filter(
+        Q(target_staff=staff) | Q(requester=staff)
+    ).exclude(status='Pending').select_related('requester', 'target_staff', 'requester_subject', 'target_subject').order_by('-updated_at', '-requester_date')
     
     if request.method == 'POST':
         action = request.POST.get('action')
         swap_id = request.POST.get('swap_id')
         swap_req = get_object_or_404(StaffHourSwapRequest, id=swap_id, target_staff=staff)
         
-        from .utils import send_staff_notification
+        from .utils import send_staff_notification, log_audit
         from django.conf import settings
         from django.core.mail import send_mail
         
         if action == 'accept':
-            swap_req.status = 'Approved'
-            swap_req.save()
-            messages.success(request, f"You accepted the hour swap request with {swap_req.requester.name} ({swap_req.requester_date.strftime('%d-%b')} P{swap_req.requester_period} <-> {swap_req.target_date.strftime('%d-%b')} P{swap_req.target_period}).")
-            
-            send_staff_notification(
-                swap_req.requester, 
-                "✅ Hour Swap Accepted", 
-                f"{staff.name} accepted your hour swap request ({swap_req.requester_date.strftime('%d-%b')} P{swap_req.requester_period} <-> {swap_req.target_date.strftime('%d-%b')} P{swap_req.target_period}).",
-                url="/staffs/hour-swap/manage/"
-            )
-            try:
-                send_mail(
-                    "Hour Swap Request Accepted",
-                    f"Hello {swap_req.requester.name},\n\n{staff.name} has accepted your hour swap request.\n\n"
-                    f"Schedule updates:\n"
-                    f"- {staff.name} will teach your Period {swap_req.requester_period} ({swap_req.requester_subject.name}) on {swap_req.requester_date}\n"
-                    f"- You will teach {staff.name}'s Period {swap_req.target_period} ({swap_req.target_subject.name}) on {swap_req.target_date}\n",
-                    settings.DEFAULT_FROM_EMAIL,
-                    [swap_req.requester.email],
-                    fail_silently=True
+            if swap_req.status != 'Pending':
+                messages.warning(request, "This swap request has already been processed.")
+                return redirect('staffs:incoming_hour_swaps')
+
+            if swap_req.swap_type == 'permanent':
+                with transaction.atomic():
+                    req_tt = Timetable.objects.select_for_update().filter(
+                        id=swap_req.requester_timetable_id
+                    ).first()
+                    target_tt = Timetable.objects.select_for_update().filter(
+                        id=swap_req.target_timetable_id
+                    ).first()
+
+                    validation_error = _validate_permanent_swap(swap_req.requester, staff, req_tt, target_tt)
+                    if validation_error:
+                        messages.error(request, f"Cannot apply permanent swap: {validation_error}")
+                        return redirect('staffs:incoming_hour_swaps')
+
+                    orig_req_subject = req_tt.subject
+                    orig_target_subject = target_tt.subject
+                    ay = req_tt.academic_year
+                    sem = req_tt.semester
+
+                    # Swap the scheduled hours permanently in Timetable
+                    req_tt.subject = orig_target_subject
+                    req_tt.staff = staff
+                    target_tt.subject = orig_req_subject
+                    target_tt.staff = swap_req.requester
+                    req_tt.save(update_fields=['subject', 'staff'])
+                    target_tt.save(update_fields=['subject', 'staff'])
+
+                    swap_req.status = 'Approved'
+                    swap_req.save(update_fields=['status', 'updated_at'])
+
+                    # Supersede any other pending permanent swaps involving either slot
+                    StaffHourSwapRequest.objects.filter(
+                        swap_type='permanent',
+                        status='Pending'
+                    ).exclude(id=swap_req.id).filter(
+                        Q(requester_timetable_id__in=[req_tt.id, target_tt.id]) |
+                        Q(target_timetable_id__in=[req_tt.id, target_tt.id])
+                    ).update(
+                        status='Cancelled',
+                        rejection_reason='Superseded by an approved permanent timetable swap.'
+                    )
+
+                    # Archive a new PublishedTimetableVersion snapshot if published/versioned
+                    prev_ver = PublishedTimetableVersion.objects.filter(
+                        academic_year=ay, semester=sem, is_active=True
+                    ).first() or PublishedTimetableVersion.objects.filter(
+                        academic_year=ay, semester=sem
+                    ).first()
+                    if prev_ver or req_tt.is_published or target_tt.is_published:
+                        create_timetable_version_snapshot(
+                            academic_year=ay,
+                            semester=sem,
+                            staff_user=staff,
+                            from_date_val=prev_ver.from_date if prev_ver else req_tt.from_date,
+                            to_date_val=prev_ver.to_date if prev_ver else req_tt.to_date,
+                            version_name=f"Permanent Swap ({swap_req.requester.name} ↔ {staff.name})"
+                        )
+
+                log_audit(
+                    request,
+                    action='PERMANENT_HOUR_SWAP',
+                    actor_type='Staff',
+                    actor_id=staff.staff_id,
+                    actor_name=staff.name,
+                    object_type='Timetable',
+                    object_id=f"{ay}:Sem{sem}",
+                    message=(
+                        f"Permanent swap approved between {swap_req.requester.name} ({orig_req_subject.code}: "
+                        f"{req_tt.day} P{req_tt.period} -> {target_tt.day} P{target_tt.period}) and "
+                        f"{staff.name} ({orig_target_subject.code}: {target_tt.day} P{target_tt.period} -> {req_tt.day} P{req_tt.period})."
+                    )
                 )
-            except Exception:
-                pass
+
+                messages.success(
+                    request,
+                    f"Permanent timetable swap accepted! Semester {sem} timetable updated everywhere and Timetable Incharge notified."
+                )
+
+                send_staff_notification(
+                    swap_req.requester,
+                    f"Permanent Swap Accepted (Sem {sem})",
+                    f"{staff.name} accepted your permanent timetable swap for Sem {sem}. "
+                    f"Your {orig_req_subject.code} class is now every {target_tt.day} P{target_tt.period}, "
+                    f"and {staff.name}'s {orig_target_subject.code} class is now every {req_tt.day} P{req_tt.period}.",
+                    url="/staffs/my-timetable/",
+                    notification_type='permanent_swap'
+                )
+                if swap_req.requester.email:
+                    try:
+                        send_mail(
+                            f"Permanent Timetable Swap Accepted - Sem {sem}",
+                            f"Hello {swap_req.requester.name},\n\n{staff.name} has accepted your permanent weekly timetable swap for Semester {sem} ({ay}).\n\n"
+                            f"Updated Weekly Schedule:\n"
+                            f"- You now teach {orig_req_subject.code} ({orig_req_subject.name}) on {target_tt.day} Period {target_tt.period}.\n"
+                            f"- {staff.name} now teaches {orig_target_subject.code} ({orig_target_subject.name}) on {req_tt.day} Period {req_tt.period}.\n\n"
+                            f"This update is now reflected across Master Timetable, Staff Timetables, Student Timetable, and Today's Schedule.",
+                            settings.DEFAULT_FROM_EMAIL,
+                            [swap_req.requester.email],
+                            fail_silently=True
+                        )
+                    except Exception:
+                        pass
+
+                # Notify Timetable Incharge(s) (fallback to HOD if no TT Incharge is assigned)
+                tt_incharges = list(Staff.objects.filter(is_active=True).filter(
+                    Q(is_timetable_incharge=True) |
+                    Q(role='Timetable Incharge') |
+                    Q(secondary_roles__icontains='Timetable Incharge')
+                ).distinct())
+                if not tt_incharges:
+                    tt_incharges = list(Staff.objects.filter(is_active=True).filter(
+                        Q(role='HOD') | Q(secondary_roles__icontains='HOD')
+                    ).distinct())
+
+                tt_url = f"/staffs/hod/published-timetables/?academic_year={ay}&semester={sem}"
+                tt_msg = (
+                    f"Mutual permanent timetable swap applied for Sem {sem} ({ay}): "
+                    f"{swap_req.requester.name} ({orig_req_subject.code}) moved from {req_tt.day} P{req_tt.period} "
+                    f"to {target_tt.day} P{target_tt.period}; "
+                    f"{staff.name} ({orig_target_subject.code}) moved from {target_tt.day} P{target_tt.period} "
+                    f"to {req_tt.day} P{req_tt.period}."
+                )
+                for tt_ic in tt_incharges:
+                    send_staff_notification(
+                        tt_ic,
+                        f"Permanent Timetable Swap Applied (Sem {sem})",
+                        tt_msg,
+                        url=tt_url,
+                        notification_type='permanent_swap'
+                    )
+                    if tt_ic.email:
+                        try:
+                            send_mail(
+                                f"Permanent Timetable Swap Applied - Sem {sem}",
+                                f"Hello {tt_ic.name},\n\n{tt_msg}\n\nView Updated Master Timetable: http://127.0.0.1:8000{tt_url}",
+                                settings.DEFAULT_FROM_EMAIL,
+                                [tt_ic.email],
+                                fail_silently=True
+                            )
+                        except Exception:
+                            pass
+            else:
+                swap_req.status = 'Approved'
+                swap_req.save()
+                messages.success(request, f"You accepted the hour swap request with {swap_req.requester.name} ({swap_req.requester_date.strftime('%d-%b')} P{swap_req.requester_period} <-> {swap_req.target_date.strftime('%d-%b')} P{swap_req.target_period}).")
+                
+                send_staff_notification(
+                    swap_req.requester, 
+                    "Hour Swap Accepted", 
+                    f"{staff.name} accepted your hour swap request ({swap_req.requester_date.strftime('%d-%b')} P{swap_req.requester_period} <-> {swap_req.target_date.strftime('%d-%b')} P{swap_req.target_period}).",
+                    url="/staffs/hour-swap/manage/",
+                    notification_type='hour_swap'
+                )
+                try:
+                    send_mail(
+                        "Hour Swap Request Accepted",
+                        f"Hello {swap_req.requester.name},\n\n{staff.name} has accepted your hour swap request.\n\n"
+                        f"Schedule updates:\n"
+                        f"- {staff.name} will teach your Period {swap_req.requester_period} ({swap_req.requester_subject.name}) on {swap_req.requester_date}\n"
+                        f"- You will teach {staff.name}'s Period {swap_req.target_period} ({swap_req.target_subject.name}) on {swap_req.target_date}\n",
+                        settings.DEFAULT_FROM_EMAIL,
+                        [swap_req.requester.email],
+                        fail_silently=True
+                    )
+                except Exception:
+                    pass
 
         elif action == 'reject':
             swap_req.status = 'Rejected'
             swap_req.rejection_reason = request.POST.get('rejection_reason', '')
             swap_req.save()
-            messages.success(request, f"You rejected the hour swap request from {swap_req.requester.name}.")
+            is_perm = (swap_req.swap_type == 'permanent')
+            notif_type = 'permanent_swap' if is_perm else 'hour_swap'
+            notif_title = "Permanent Swap Rejected" if is_perm else "Hour Swap Rejected"
+            notif_msg = (
+                f"{staff.name} rejected your permanent timetable swap request (Sem {swap_req.semester})."
+                if is_perm else
+                f"{staff.name} rejected your hour swap request."
+            )
+            messages.success(request, f"You rejected the {'permanent timetable swap' if is_perm else 'hour swap'} request from {swap_req.requester.name}.")
             
             send_staff_notification(
                 swap_req.requester, 
-                "❌ Hour Swap Rejected", 
-                f"{staff.name} rejected your hour swap request.",
-                url="/staffs/hour-swap/manage/"
+                notif_title, 
+                notif_msg,
+                url="/staffs/hour-swap/manage/" + ("?mode=permanent" if is_perm else ""),
+                notification_type=notif_type
             )
             try:
                 send_mail(
-                    "Hour Swap Request Rejected",
-                    f"Hello {swap_req.requester.name},\n\n{staff.name} has rejected your hour swap request.\nReason: {swap_req.rejection_reason}",
+                    notif_title,
+                    f"Hello {swap_req.requester.name},\n\n{staff.name} has rejected your {'permanent timetable swap' if is_perm else 'hour swap'} request.\nReason: {swap_req.rejection_reason}",
                     settings.DEFAULT_FROM_EMAIL,
                     [swap_req.requester.email],
                     fail_silently=True
@@ -6948,6 +8240,7 @@ def staff_portfolio(request):
     memberships = staff.memberships.all().order_by('-year', '-id')
     patents = staff.patents.all().order_by('-application_year', '-created_at')
     research_projects = staff.research_projects.all().order_by('-start_date', '-id')
+    nptel_certificates = staff.nptel_certificates.all().order_by('-created_at', '-id')
 
     # Dynamic PhD Scholar Guidance — auto-fetched from ResearchScholarProfile.supervisor FK
     from students.models import PhDProgress
@@ -7016,6 +8309,7 @@ def staff_portfolio(request):
         'memberships': memberships,
         'patents': patents,
         'research_projects': research_projects,
+        'nptel_certificates': nptel_certificates,
     }
     ctx.update(_get_portfolio_summary_stats(staff))
     return render(request, 'staff/staff_portfolio.html', ctx)
@@ -7050,6 +8344,7 @@ def generate_biodata_pdf(request):
     memberships = staff.memberships.all()
     patents = staff.patents.all().order_by('-application_year', '-created_at')
     research_projects = staff.research_projects.all()
+    nptel_certificates = staff.nptel_certificates.all().order_by('-created_at', '-id')
 
     # Dynamic PhD Scholar Guidance
     from students.models import PhDProgress
@@ -7093,6 +8388,7 @@ def generate_biodata_pdf(request):
         'memberships': memberships,
         'patents': patents,
         'research_projects': research_projects,
+        'nptel_certificates': nptel_certificates,
     }
 
     from django.template.loader import get_template
@@ -7570,7 +8866,7 @@ def portfolio_add_book(request):
         'staff': staff, 'form_type': 'book', 'item': None, 'title': 'Add Book / Article', 'all_staffs': all_staffs, 'guided_scholars': guided_scholars, 'item_student_pks': set(),
     })
 
-from .forms import StaffQualificationForm, StaffPastDesignationForm, StaffMembershipForm, StaffResearchProjectForm
+from .forms import StaffQualificationForm, StaffPastDesignationForm, StaffMembershipForm, StaffResearchProjectForm, StaffNPTELCertificateForm
 
 def portfolio_add_research_project(request):
     staff = _get_staff_for_portfolio(request)
@@ -7606,6 +8902,44 @@ def portfolio_edit_research_project(request, pk):
         form = StaffResearchProjectForm(instance=item)
     return render(request, 'staff/portfolio_generic_form.html', {
         'staff': staff, 'form': form, 'title': 'Edit Research Project'
+    })
+
+
+def portfolio_add_nptel(request):
+    staff = _get_staff_for_portfolio(request)
+    if not staff: return redirect('staffs:stafflogin')
+
+    if request.method == 'POST':
+        form = StaffNPTELCertificateForm(request.POST, request.FILES)
+        if form.is_valid():
+            cert = form.save(commit=False)
+            cert.staff = staff
+            cert.save()
+            messages.success(request, "NPTEL certificate added successfully.")
+            return redirect('staffs:staff_portfolio')
+    else:
+        form = StaffNPTELCertificateForm()
+
+    return render(request, 'staff/portfolio_generic_form.html', {
+        'staff': staff, 'form': form, 'title': 'Add NPTEL Certificate'
+    })
+
+
+def portfolio_edit_nptel(request, pk):
+    from .models import StaffNPTELCertificate
+    staff = _get_staff_for_portfolio(request)
+    if not staff: return redirect('staffs:stafflogin')
+    item = get_object_or_404(StaffNPTELCertificate, pk=pk, staff=staff)
+    if request.method == 'POST':
+        form = StaffNPTELCertificateForm(request.POST, request.FILES, instance=item)
+        if form.is_valid():
+            form.save()
+            messages.success(request, "NPTEL certificate updated successfully.")
+            return redirect('staffs:staff_portfolio')
+    else:
+        form = StaffNPTELCertificateForm(instance=item)
+    return render(request, 'staff/portfolio_generic_form.html', {
+        'staff': staff, 'form': form, 'title': 'Edit NPTEL Certificate'
     })
 
 def portfolio_add_qualification(request):
@@ -7763,7 +9097,7 @@ def portfolio_delete_entry(request, model_name, pk):
     staff = _get_staff_for_portfolio(request)
     if not staff: return redirect('staffs:stafflogin')
     
-    from .models import ConferenceParticipation, JournalPublication, BookPublication, StaffAwardHonour, StaffSeminar, StaffStudentGuided, StaffPublication, StaffQualification, StaffPastDesignation, StaffMembership, StaffPatent, StaffResearchProject
+    from .models import ConferenceParticipation, JournalPublication, BookPublication, StaffAwardHonour, StaffSeminar, StaffStudentGuided, StaffPublication, StaffQualification, StaffPastDesignation, StaffMembership, StaffPatent, StaffResearchProject, StaffNPTELCertificate
     
     model_map = {
         'conference': ConferenceParticipation,
@@ -7777,6 +9111,7 @@ def portfolio_delete_entry(request, model_name, pk):
         'membership': StaffMembership,
         'patent': StaffPatent,
         'research_project': StaffResearchProject,
+        'nptel': StaffNPTELCertificate,
     }
     
     ModelClass = model_map.get(model_name)
@@ -8283,81 +9618,101 @@ def portfolio_delete_student(request, pk):
         'staff': staff, 'item': item, 'item_label': f"{item.student_name} ({item.degree_type})", 'cancel_url': 'staffs:staff_portfolio',
     })
 
-def archive_semester_data(student):
+def archive_semester_data(student, archived_by=None, source='PROMOTION', academic_year=None):
     """
-    Helper to archive attendance and marks for all subjects in the student's current semester.
+    Archive marks (StudentGPA) and course-wise attendance snapshots
+    (SemesterAttendanceArchive) for all subjects in the student's current semester.
     """
     from staffs.models import Subject
+    from staffs.utils import archive_student_semester_attendance
     from students.models import StudentMarks, StudentAttendance, StudentGPA
     import datetime
 
+    # 1. Permanently persist course-wise attendance snapshots into SemesterAttendanceArchive
+    _, att_metrics = archive_student_semester_attendance(
+        student=student,
+        semester=student.current_semester,
+        academic_year=academic_year,
+        archived_by=archived_by,
+        source=source,
+    )
+
     # Get all subjects for the student's current semester
     subjects = Subject.objects.filter(semester=student.current_semester)
-    
+
     # Create/Get GPA record for this semester
     student_gpa, created = StudentGPA.objects.get_or_create(
-        student=student, 
+        student=student,
         semester=student.current_semester,
         defaults={'gpa': 0.0, 'total_credits': 0.0}
     )
-    
+
     # Reset subject_data to avoid stale/duplicate entries if re-run
-    student_gpa.subject_data = [] 
-    
+    student_gpa.subject_data = []
+
     total_points = 0
     total_sc = 0
-    
+
     for subject in subjects:
-        # 1. Calculate Attendance %
-        total_classes = StudentAttendance.objects.filter(student=student, subject=subject).count()
-        present_classes = StudentAttendance.objects.filter(student=student, subject=subject, status='Present').count()
-        attendance_percentage = round((present_classes / total_classes) * 100, 1) if total_classes > 0 else 0.0
-        
+        # 1. Use unified attendance metrics (Present + OD, excluding Holiday)
+        metric = att_metrics.get(subject.id)
+        if metric is not None:
+            total_classes = metric['total_classes']
+            attended_classes = metric['attended_count']
+            attendance_percentage = metric['attendance_percentage']
+        else:
+            qs = StudentAttendance.objects.filter(student=student, subject=subject)
+            total_classes = qs.exclude(status='Holiday').count()
+            attended_classes = qs.filter(status__in=['Present', 'OD']).count()
+            attendance_percentage = round((attended_classes / total_classes) * 100, 1) if total_classes > 0 else 0.0
+
         # 2. Get Internals & Calculate Grade Point
         internal_marks = 0
         try:
             marks_record = StudentMarks.objects.get(student=student, subject=subject)
             internal_marks = marks_record.internal_marks or 0
         except StudentMarks.DoesNotExist:
-            pass # Keep internal as 0
-            
-        # Simple Grade Point Logic 
-        score = internal_marks 
+            pass  # Keep internal as 0
+
+        # Simple Grade Point Logic
+        score = internal_marks
         grade = 'RA'
         grade_point = 0
-        
-        if score >= 90: 
+
+        if score >= 90:
             grade_point = 10
             grade = 'O'
-        elif score >= 80: 
+        elif score >= 80:
             grade_point = 9
             grade = 'A+'
-        elif score >= 70: 
+        elif score >= 70:
             grade_point = 8
             grade = 'A'
-        elif score >= 60: 
+        elif score >= 60:
             grade_point = 7
             grade = 'B+'
-        elif score >= 50: 
+        elif score >= 50:
             grade_point = 6
             grade = 'B'
-        else: 
+        else:
             grade_point = 0
             grade = 'RA'
-            
+
         # Append data
         new_entry = {
             'code': subject.code,
             'name': subject.name,
-            'credits': getattr(subject, 'credits', 3), 
+            'credits': getattr(subject, 'credits', 3),
             'internal_marks': internal_marks,
+            'attended_classes': attended_classes,
+            'total_classes': total_classes,
             'attendance_percentage': attendance_percentage,
             'points': grade_point,
             'grade': grade,
             'archived_at': str(datetime.date.today())
         }
         student_gpa.subject_data.append(new_entry)
-        
+
         # Accumulate for GPA
         creds = getattr(subject, 'credits', 3)
         total_points += (grade_point * creds)
@@ -8372,17 +9727,52 @@ def archive_semester_data(student):
 def manage_semesters(request):
     if 'staff_id' not in request.session:
         return redirect('staffs:stafflogin')
-    
-    selected_semester = request.GET.get('semester')
+
+    from .utils import archive_semester_attendance_bulk, resolve_academic_year
+    from students.models import SemesterAttendanceArchive
+
+    current_staff = Staff.objects.filter(staff_id=request.session['staff_id']).first()
+    if not current_staff:
+        return redirect('staffs:stafflogin')
+
+    selected_semester = request.GET.get('semester') or request.POST.get('semester')
     students = []
-    
+
     if request.method == 'POST':
         student_ids = request.POST.getlist('student_ids')
         action = request.POST.get('action')
+        academic_year = request.POST.get('academic_year', '').strip() or None
+
+        if action == 'archive_attendance':
+            if not (current_staff.is_hod or current_staff.is_admin or current_staff.is_staff_admin):
+                messages.error(request, "Only HOD / Staff Admin can manually save department attendance records.")
+                return redirect('staffs:manage_semesters')
+            target_sem = request.POST.get('archive_semester', '').strip()
+            sem_int = int(target_sem) if target_sem.isdigit() else None
+            stats = archive_semester_attendance_bulk(
+                semester=sem_int,
+                academic_year=academic_year,
+                archived_by=current_staff,
+                source='MANUAL_HOD',
+            )
+            AuditLog.objects.create(
+                action='create',
+                actor_type='staff',
+                actor_id=current_staff.staff_id,
+                actor_name=current_staff.name,
+                object_type='SemesterAttendanceArchive',
+                object_id=f"Sem {sem_int or 'All'} ({stats['academic_year']})",
+                message=f"Saved {stats['records_saved']} course-attendance snapshots across {stats['students_processed']} students.",
+            )
+            messages.success(
+                request,
+                f"Saved {stats['records_saved']} attendance record(s) across {stats['students_processed']} student(s) for Academic Year {stats['academic_year']}."
+            )
+            return redirect(f"{request.path}?semester={selected_semester}" if selected_semester else request.path)
 
         if student_ids and action:
             from django.db.models import F
-            
+
             if action == 'promote':
                 # Loop through students to archive data individually BEFORE promoting
                 count = 0
@@ -8390,52 +9780,101 @@ def manage_semesters(request):
                     try:
                         student = Student.objects.get(roll_number=roll)
                         if student.current_semester <= 8:
-                            # ARCHIVE DATA FIRST
-                            archive_semester_data(student)
-                            
+                            # ARCHIVE DATA FIRST (both StudentGPA & SemesterAttendanceArchive)
+                            archive_semester_data(
+                                student,
+                                archived_by=current_staff,
+                                source='PROMOTION',
+                                academic_year=academic_year,
+                            )
+
                             # PROMOTE
                             student.current_semester += 1
                             student.save()
                             count += 1
                     except Student.DoesNotExist:
                         continue
-                        
-                messages.success(request, f"Successfully promoted {count} students and archived their semester data.")
-            
+
+                messages.success(request, f"Successfully promoted {count} students and permanently archived their attendance & semester data.")
+
             elif action == 'demote':
                 # Only demote if current_semester > 1.
                 Student.objects.filter(roll_number__in=student_ids, current_semester__gt=1).update(current_semester=F('current_semester') - 1)
-                messages.success(request, f"Successfully demoted selected students.")
-                
-            return redirect(f"{request.path}?semester={selected_semester}") # Stay on same page
+                messages.success(request, "Successfully demoted selected students.")
+
+            return redirect(f"{request.path}?semester={selected_semester}" if selected_semester else request.path)
         else:
             messages.warning(request, "No students selected or invalid action.")
 
     display_semester_selector = True
     header_text = "Filter by Current Semester"
 
-    # Restrict for Class Incharge
-    try:
-        current_staff = Staff.objects.get(staff_id=request.session['staff_id'])
-        if current_staff.has_role('Class Incharge') and current_staff.assigned_semester:
-            selected_semester = str(current_staff.assigned_semester)
-            display_semester_selector = False
-            batch_str = f" (Batch {current_staff.assigned_batch})" if current_staff.assigned_batch in ['A', 'B'] else ""
-            header_text = f"Managing Semester {selected_semester}{batch_str} (Assigned)"
-    except Staff.DoesNotExist:
-        pass
+    # Restrict for Class Incharge (unless acting as HOD/Admin)
+    if current_staff.has_role('Class Incharge') and current_staff.assigned_semester and not (current_staff.is_hod or current_staff.is_admin):
+        selected_semester = str(current_staff.assigned_semester)
+        display_semester_selector = False
+        batch_str = f" (Batch {current_staff.assigned_batch})" if current_staff.assigned_batch in ['A', 'B'] else ""
+        header_text = f"Managing Semester {selected_semester}{batch_str} (Assigned)"
 
     if selected_semester:
         students = Student.objects.filter(current_semester=selected_semester).exclude(program_level='PHD')
-        if 'current_staff' in locals() and current_staff and current_staff.has_role('Class Incharge') and current_staff.assigned_batch in ['A', 'B']:
+        if current_staff.has_role('Class Incharge') and current_staff.assigned_batch in ['A', 'B'] and not (current_staff.is_hod or current_staff.is_admin):
             students = students.filter(lab_batch=current_staff.assigned_batch)
-    
+
+    sem_for_ay = int(selected_semester) if (selected_semester and str(selected_semester).isdigit()) else None
+
     return render(request, 'staff/manage_semesters.html', {
-        'students': students, 
+        'staff': current_staff,
+        'students': students,
         'selected_semester': selected_semester,
         'display_semester_selector': display_semester_selector,
-        'header_text': header_text
+        'header_text': header_text,
+        'is_hod_or_admin': current_staff.is_hod or current_staff.is_admin or current_staff.is_staff_admin,
+        'default_academic_year': resolve_academic_year(semester=sem_for_ay),
+        'archive_count': SemesterAttendanceArchive.objects.count(),
     })
+
+
+def hod_save_attendance_records(request):
+    """Manual HOD action to snapshot & persist semester attendance records into the database."""
+    if 'staff_id' not in request.session:
+        return redirect('staffs:stafflogin')
+
+    staff = Staff.objects.filter(staff_id=request.session['staff_id']).first()
+    if not staff or not (staff.is_hod or staff.is_admin or staff.is_staff_admin):
+        messages.error(request, "Access Denied: Only HOD or Staff Admin can save department attendance snapshots.")
+        return redirect('staffs:staff_dashboard')
+
+    if request.method == 'POST':
+        from .utils import archive_semester_attendance_bulk
+        raw_sem = request.POST.get('semester', '').strip()
+        sem_int = int(raw_sem) if raw_sem.isdigit() and 1 <= int(raw_sem) <= 8 else None
+        academic_year = request.POST.get('academic_year', '').strip() or None
+
+        stats = archive_semester_attendance_bulk(
+            semester=sem_int,
+            academic_year=academic_year,
+            archived_by=staff,
+            source='MANUAL_HOD',
+        )
+        AuditLog.objects.create(
+            action='create',
+            actor_type='staff',
+            actor_id=staff.staff_id,
+            actor_name=staff.name,
+            object_type='SemesterAttendanceArchive',
+            object_id=f"Sem {sem_int or 'All'} ({stats['academic_year']})",
+            message=f"Manual HOD save: {stats['records_saved']} snapshots across {stats['students_processed']} students.",
+        )
+        messages.success(
+            request,
+            f"Saved {stats['records_saved']} attendance record(s) across {stats['students_processed']} student(s) for Academic Year {stats['academic_year']}."
+        )
+
+    next_url = request.POST.get('next') or request.META.get('HTTP_REFERER')
+    if next_url and str(next_url).startswith('/'):
+        return redirect(next_url)
+    return redirect('staffs:historical_attendance')
 
 # --- Staff Password Reset Logic ---
 
@@ -9058,6 +10497,9 @@ def attendance_deficit_list(request):
     month_name = calendar.month_name[target_month]
 
     # --- Subject-Wise View ---
+    from .utils import get_calendar_holiday_dates
+    cal_holiday_dates = get_calendar_holiday_dates()
+
     if view_type == 'subject_wise':
         subjects_qs = Subject.objects.all().order_by('semester', 'code')
         if selected_sem:
@@ -9069,9 +10511,11 @@ def attendance_deficit_list(request):
                 subject=subj,
                 date__year=target_year,
                 date__month=target_month
-            )
+            ).exclude(status='Holiday')
+            if cal_holiday_dates:
+                att_qs = att_qs.exclude(date__in=cal_holiday_dates)
             total_records = att_qs.count()
-            present_records = att_qs.filter(status='Present').count()
+            present_records = att_qs.filter(status__in=['Present', 'OD']).count()
             avg_pct = int((present_records / total_records) * 100) if total_records > 0 else 0
             
             subject_reports.append({
@@ -9104,38 +10548,34 @@ def attendance_deficit_list(request):
             students = students.filter(lab_batch=staff.assigned_batch)
     students = students.select_related('personalinfo')
     
+    working_dates_qs = StudentAttendance.objects.filter(
+        date__year=target_year,
+        date__month=target_month
+    ).exclude(status='Holiday')
     if selected_sem:
-        working_dates_qs = StudentAttendance.objects.filter(
-            subject__semester=selected_sem,
-            date__year=target_year,
-            date__month=target_month
-        ).values_list('date', flat=True).distinct()
-    else:
-        working_dates_qs = StudentAttendance.objects.filter(
-            date__year=target_year,
-            date__month=target_month
-        ).values_list('date', flat=True).distinct()
+        working_dates_qs = working_dates_qs.filter(subject__semester=selected_sem)
+    if cal_holiday_dates:
+        working_dates_qs = working_dates_qs.exclude(date__in=cal_holiday_dates)
+    working_dates_qs = working_dates_qs.values_list('date', flat=True).distinct()
     
     working_days_count = working_dates_qs.count()
     deficit_students = []
     
     if working_days_count > 0:
         for student in students:
-            total_sessions = StudentAttendance.objects.filter(
+            stu_month_qs = StudentAttendance.objects.filter(
                 student=student,
                 date__year=target_year,
                 date__month=target_month
-            ).count()
-            
+            ).exclude(status='Holiday')
+            if cal_holiday_dates:
+                stu_month_qs = stu_month_qs.exclude(date__in=cal_holiday_dates)
+
+            total_sessions = stu_month_qs.count()
             if total_sessions == 0:
                 continue
 
-            attended_sessions = StudentAttendance.objects.filter(
-                student=student,
-                date__year=target_year,
-                date__month=target_month,
-                status='Present'
-            ).count()
+            attended_sessions = stu_month_qs.filter(status__in=['Present', 'OD']).count()
             
             percentage = int((attended_sessions / total_sessions) * 100)
             if percentage < 70:
@@ -10701,8 +12141,16 @@ def admin_portal_dashboard(request):
             if target_sem:
                 try:
                     sem_num = int(target_sem)
+                    from .utils import auto_unpublish_expired_timetables
+                    today_date_val = timezone.localtime(timezone.now()).date()
+                    auto_unpublish_expired_timetables(today_date_val)
                     t_qs = Timetable.objects.filter(semester=sem_num)
                     new_val = not t_qs.filter(is_published=True).exists()
+                    if new_val:
+                        expired_to = t_qs.filter(to_date__isnull=False, to_date__lt=today_date_val).values_list('to_date', flat=True).first()
+                        if expired_to:
+                            messages.error(request, f"Cannot publish Semester {sem_num}: Effective To Date ({expired_to.strftime('%d-%b-%Y')}) has already passed. Update Effective Dates first.")
+                            return redirect(f"{request.path}?section={active_section}")
                     t_qs.update(is_published=new_val)
                     if new_val:
                         try:
@@ -10716,6 +12164,25 @@ def admin_portal_dashboard(request):
                             pass
                     status_text = "Published" if new_val else "Unpublished"
                     messages.success(request, f"Semester {sem_num} Timetable is now {status_text}!")
+                except ValueError:
+                    pass
+
+        elif admin_action == 'toggle_semester_status':
+            target_sem = request.POST.get('semester')
+            if target_sem:
+                try:
+                    sem_num = int(target_sem)
+                    if 1 <= sem_num <= 8:
+                        from .models import SemesterSetting
+                        setting_obj, _ = SemesterSetting.objects.get_or_create(
+                            semester=sem_num,
+                            defaults={'is_enabled': True, 'updated_by': current_staff}
+                        )
+                        setting_obj.is_enabled = not setting_obj.is_enabled
+                        setting_obj.updated_by = current_staff
+                        setting_obj.save()
+                        state_label = "Enabled" if setting_obj.is_enabled else "Disabled"
+                        messages.success(request, f"Semester {sem_num} is now {state_label}!")
                 except ValueError:
                     pass
 
@@ -10912,12 +12379,17 @@ def admin_portal_dashboard(request):
                 pass
 
     elif active_section == 'timetables':
+        from .models import SemesterSetting
+        from .utils import auto_unpublish_expired_timetables
+        auto_unpublish_expired_timetables()
+        disabled_sems = SemesterSetting.get_disabled_semesters()
         for s in range(1, 9):
             is_pub = Timetable.objects.filter(semester=s, is_published=True).exists()
             entry_cnt = Timetable.objects.filter(semester=s).count()
             timetable_summary.append({
                 'semester': s,
                 'is_published': is_pub,
+                'is_enabled': (s not in disabled_sems),
                 'entry_count': entry_cnt
             })
 
@@ -10963,12 +12435,58 @@ def admin_portal_dashboard(request):
     return render(request, 'staff/custom_admin_portal.html', context)
 
 
+def _hex_to_rgb(hex_str, default=(90, 125, 124)):
+    s = (hex_str or '').strip().lstrip('#')
+    if len(s) == 6:
+        try:
+            return int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16)
+        except ValueError:
+            pass
+    return default
+
+
+def _team_badge_style(color_hex):
+    """Returns light background tint, border, and readable dark text hex colors for a team color."""
+    r, g, b = _hex_to_rgb(color_hex)
+    bg_r = int(r * 0.14 + 255 * 0.86)
+    bg_g = int(g * 0.14 + 255 * 0.86)
+    bg_b = int(b * 0.14 + 255 * 0.86)
+    bd_r = int(r * 0.35 + 255 * 0.65)
+    bd_g = int(g * 0.35 + 255 * 0.65)
+    bd_b = int(b * 0.35 + 255 * 0.65)
+    txt_r = max(0, int(r * 0.68))
+    txt_g = max(0, int(g * 0.68))
+    txt_b = max(0, int(b * 0.68))
+    return {
+        'bg_hex': f'#{bg_r:02x}{bg_g:02x}{bg_b:02x}',
+        'border_hex': f'#{bd_r:02x}{bd_g:02x}{bd_b:02x}',
+        'text_hex': f'#{txt_r:02x}{txt_g:02x}{txt_b:02x}',
+        'excel_fill': f'{bg_r:02X}{bg_g:02X}{bg_b:02X}',
+        'excel_font': f'{txt_r:02X}{txt_g:02X}{txt_b:02X}',
+    }
+
+
+def _validate_and_prepare_logo(uploaded_file):
+    """Validates uploaded sports team logo image extension and size."""
+    import os
+    from django.core.exceptions import ValidationError
+    from ssm.validators import validate_file_size
+
+    ext = os.path.splitext(uploaded_file.name or '')[1].lower()
+    allowed_exts = {'.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg'}
+    if ext not in allowed_exts:
+        return "Logo must be an image file (.png, .jpg, .jpeg, .webp, .gif, or .svg)."
+    try:
+        validate_file_size(uploaded_file)
+    except ValidationError as exc:
+        return "; ".join(exc.messages)
+    return None
+
+
 def hod_sports_teams(request):
     """
     Extracurricular Activities - HOD Sports Team Management Console.
-    Includes gender-segregated equal split auto-assign algorithm across academic years.
-    Guarantees equal allocation per gender division (e.g. 100 girls -> 25 each, 80 boys -> 20 each).
-    Filtered strictly for UG current 1st, 2nd, 3rd, and 4th year students (Sem 1-8), excluding PG & PhD.
+    Supports dynamic team names, team logos, adding/editing teams, and balanced student allocation.
     """
     if 'staff_id' not in request.session:
         return redirect('staffs:stafflogin')
@@ -10980,10 +12498,15 @@ def hod_sports_teams(request):
         messages.error(request, "Access Denied: Sports Team Management is reserved for Head of Department / Admin.")
         return redirect('staffs:staff_dashboard')
 
-    from students.models import Student, SPORTS_TEAM_CHOICES, SportsTeamAllocation
+    from students.models import Student, SportsTeam, SportsTeamAllocation
     from django.urls import reverse
+    from django.db.models import Max
+    import re
 
-    TEAMS = ['Team A', 'Team B', 'Team C', 'Team D']
+    SportsTeam.ensure_defaults()
+    all_teams = list(SportsTeam.objects.all().order_by('display_order', 'id'))
+    active_teams = [t for t in all_teams if t.is_active]
+    TEAMS = [t.code for t in active_teams]
     
     selected_academic_year = request.GET.get('academic_year', '2025-2026')
     if request.method == 'POST':
@@ -11009,23 +12532,127 @@ def hod_sports_teams(request):
 
     if request.method == 'POST':
         action = request.POST.get('action')
+        redirect_url = f"{reverse('staffs:hod_sports_teams')}?academic_year={selected_academic_year}"
 
-        if action in ['assign_unassigned', 'auto_assign', 'shuffle']:
+        if action == 'update_team':
+            team_id = request.POST.get('team_id')
+            team = get_object_or_404(SportsTeam, id=team_id)
+            new_name = (request.POST.get('name') or '').strip()
+            color_hex = (request.POST.get('color_hex') or '').strip()
+            is_active_val = request.POST.get('is_active') in ('on', 'true', '1')
+            remove_logo = request.POST.get('remove_logo') == '1'
+
+            if not new_name:
+                messages.error(request, "Team name cannot be empty.")
+                return redirect(redirect_url)
+
+            if not is_active_val and SportsTeam.objects.filter(is_active=True).exclude(id=team.id).count() == 0:
+                messages.error(request, "At least one sports team must remain active.")
+                return redirect(redirect_url)
+
+            if re.match(r'^#[0-9A-Fa-f]{6}$', color_hex):
+                team.color_hex = color_hex.lower()
+
+            if remove_logo:
+                if team.logo:
+                    team.logo.delete(save=False)
+                team.logo = None
+
+            if 'logo' in request.FILES and request.FILES['logo']:
+                logo_file = request.FILES['logo']
+                logo_err = _validate_and_prepare_logo(logo_file)
+                if logo_err:
+                    messages.error(request, logo_err)
+                    return redirect(redirect_url)
+                if team.logo:
+                    team.logo.delete(save=False)
+                team.logo = logo_file
+
+            team.name = new_name[:100]
+            team.is_active = is_active_val
+            team.save()
+            messages.success(request, f"Updated sports team '{team.name}'.")
+            return redirect(redirect_url)
+
+        elif action == 'create_team':
+            new_name = (request.POST.get('name') or '').strip()
+            color_hex = (request.POST.get('color_hex') or '#5a7d7c').strip()
+            if not new_name:
+                messages.error(request, "Please enter a name for the new sports team.")
+                return redirect(redirect_url)
+            if not re.match(r'^#[0-9A-Fa-f]{6}$', color_hex):
+                color_hex = '#5a7d7c'
+
+            existing_codes = set(SportsTeam.objects.values_list('code', flat=True))
+            code = None
+            for letter in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ':
+                candidate = f"Team {letter}"
+                if candidate not in existing_codes:
+                    code = candidate
+                    break
+            if not code:
+                idx = SportsTeam.objects.count() + 1
+                while f"Team {idx}" in existing_codes:
+                    idx += 1
+                code = f"Team {idx}"
+
+            logo_file = request.FILES.get('logo')
+            if logo_file:
+                logo_err = _validate_and_prepare_logo(logo_file)
+                if logo_err:
+                    messages.error(request, logo_err)
+                    return redirect(redirect_url)
+
+            max_order = SportsTeam.objects.aggregate(Max('display_order'))['display_order__max'] or 0
+            team = SportsTeam.objects.create(
+                code=code,
+                name=new_name[:100],
+                color_hex=color_hex.lower(),
+                logo=logo_file,
+                display_order=max_order + 1,
+                is_active=True,
+            )
+            messages.success(request, f"Created new sports team '{team.name}'.")
+            return redirect(redirect_url)
+
+        elif action == 'delete_team':
+            team_id = request.POST.get('team_id')
+            team = get_object_or_404(SportsTeam, id=team_id)
+            alloc_count = SportsTeamAllocation.objects.filter(sports_team=team.code).count()
+            if alloc_count > 0:
+                messages.error(
+                    request,
+                    f"Cannot delete '{team.name}' because {alloc_count} student allocation(s) use it. Clear or reshuffle teams first."
+                )
+                return redirect(redirect_url)
+            if SportsTeam.objects.filter(is_active=True).exclude(id=team.id).count() == 0:
+                messages.error(request, "At least one active sports team must remain.")
+                return redirect(redirect_url)
+            t_name = team.name
+            if team.logo:
+                team.logo.delete(save=False)
+            team.delete()
+            messages.success(request, f"Deleted sports team '{t_name}'.")
+            return redirect(redirect_url)
+
+        elif action in ['assign_unassigned', 'auto_assign', 'shuffle']:
             import random
 
-            # Check if any students are already assigned
+            if not TEAMS:
+                messages.error(request, "No active sports teams configured. Please add or activate at least one team first.")
+                return redirect(redirect_url)
+
+            num_teams = len(TEAMS)
             allocations = SportsTeamAllocation.objects.filter(academic_year=selected_academic_year)
             assigned_student_ids = set(allocations.values_list('student_id', flat=True))
             has_assigned = bool(assigned_student_ids)
 
-            # If action is 'assign_unassigned' OR ('auto_assign' when teams already exist)
             if action == 'assign_unassigned' or (action == 'auto_assign' and has_assigned):
                 unassigned_students = list(get_ug_students().exclude(roll_number__in=assigned_student_ids))
                 if not unassigned_students:
                     messages.info(request, f"All eligible UG students are already assigned to sports teams for {selected_academic_year}.")
-                    return redirect(f"{reverse('staffs:hod_sports_teams')}?academic_year={selected_academic_year}")
+                    return redirect(redirect_url)
 
-                # Pre-calculate current counts per team for Male, Female, Other
                 male_counts = {t: allocations.filter(student__personalinfo__gender='Male', sports_team=t).count() for t in TEAMS}
                 female_counts = {t: allocations.filter(student__personalinfo__gender='Female', sports_team=t).count() for t in TEAMS}
                 other_counts = {t: allocations.filter(sports_team=t).exclude(student__personalinfo__gender__in=['Male', 'Female']).count() for t in TEAMS}
@@ -11044,42 +12671,36 @@ def hod_sports_teams(request):
                     else:
                         other_unassigned.append(std)
 
-                # Sort unassigned by (current_semester, roll_number) to maintain consistent order
                 male_unassigned.sort(key=lambda s: (s.current_semester or 1, s.roll_number))
                 female_unassigned.sort(key=lambda s: (s.current_semester or 1, s.roll_number))
                 other_unassigned.sort(key=lambda s: (s.current_semester or 1, s.roll_number))
 
                 total_updated = 0
 
-                # Assign unassigned males to team with lowest current male count
                 for std in male_unassigned:
                     best_team = min(TEAMS, key=lambda t: (male_counts[t], TEAMS.index(t)))
                     SportsTeamAllocation.objects.create(student=std, academic_year=selected_academic_year, sports_team=best_team)
                     male_counts[best_team] += 1
                     total_updated += 1
 
-                # Assign unassigned females to team with lowest current female count
                 for std in female_unassigned:
                     best_team = min(TEAMS, key=lambda t: (female_counts[t], TEAMS.index(t)))
                     SportsTeamAllocation.objects.create(student=std, academic_year=selected_academic_year, sports_team=best_team)
                     female_counts[best_team] += 1
                     total_updated += 1
 
-                # Assign unassigned others to team with lowest current other count
                 for std in other_unassigned:
                     best_team = min(TEAMS, key=lambda t: (other_counts[t], TEAMS.index(t)))
                     SportsTeamAllocation.objects.create(student=std, academic_year=selected_academic_year, sports_team=best_team)
                     other_counts[best_team] += 1
                     total_updated += 1
 
-                messages.success(request, f"Successfully assigned {total_updated} unassigned student(s) to sports teams for {selected_academic_year} without disturbing existing team assignments.")
-                return redirect(f"{reverse('staffs:hod_sports_teams')}?academic_year={selected_academic_year}")
+                messages.success(request, f"Successfully assigned {total_updated} unassigned student(s) across {num_teams} active team(s) for {selected_academic_year}.")
+                return redirect(redirect_url)
 
             else:
-                # Full auto-assign or full reshuffle across all students
                 all_students = list(get_ug_students())
 
-                # Separate students into Male, Female, and Other groups
                 male_by_year = {1: [], 2: [], 3: [], 4: []}
                 female_by_year = {1: [], 2: [], 3: [], 4: []}
                 other_by_year = {1: [], 2: [], 3: [], 4: []}
@@ -11099,8 +12720,7 @@ def hod_sports_teams(request):
 
                 total_updated = 0
 
-                # 1. Distribute Boys (Male) equally across 4 teams
-                male_index = random.randint(0, 3) if action == 'shuffle' else 0
+                male_index = random.randint(0, num_teams - 1) if action == 'shuffle' else 0
                 for yr in [1, 2, 3, 4]:
                     group = male_by_year[yr]
                     if action == 'shuffle':
@@ -11109,12 +12729,11 @@ def hod_sports_teams(request):
                         group.sort(key=lambda s: (s.current_semester or 1, s.roll_number))
 
                     for std in group:
-                        SportsTeamAllocation.objects.update_or_create(student=std, academic_year=selected_academic_year, defaults={'sports_team': TEAMS[male_index % 4]})
+                        SportsTeamAllocation.objects.update_or_create(student=std, academic_year=selected_academic_year, defaults={'sports_team': TEAMS[male_index % num_teams]})
                         male_index += 1
                         total_updated += 1
 
-                # 2. Distribute Girls (Female) equally across 4 teams
-                female_index = random.randint(0, 3) if action == 'shuffle' else 0
+                female_index = random.randint(0, num_teams - 1) if action == 'shuffle' else 0
                 for yr in [1, 2, 3, 4]:
                     group = female_by_year[yr]
                     if action == 'shuffle':
@@ -11123,12 +12742,11 @@ def hod_sports_teams(request):
                         group.sort(key=lambda s: (s.current_semester or 1, s.roll_number))
 
                     for std in group:
-                        SportsTeamAllocation.objects.update_or_create(student=std, academic_year=selected_academic_year, defaults={'sports_team': TEAMS[female_index % 4]})
+                        SportsTeamAllocation.objects.update_or_create(student=std, academic_year=selected_academic_year, defaults={'sports_team': TEAMS[female_index % num_teams]})
                         female_index += 1
                         total_updated += 1
 
-                # 3. Distribute Other/Unspecified gender students equally
-                other_index = random.randint(0, 3) if action == 'shuffle' else 0
+                other_index = random.randint(0, num_teams - 1) if action == 'shuffle' else 0
                 for yr in [1, 2, 3, 4]:
                     group = other_by_year[yr]
                     if action == 'shuffle':
@@ -11137,50 +12755,41 @@ def hod_sports_teams(request):
                         group.sort(key=lambda s: (s.current_semester or 1, s.roll_number))
 
                     for std in group:
-                        SportsTeamAllocation.objects.update_or_create(student=std, academic_year=selected_academic_year, defaults={'sports_team': TEAMS[other_index % 4]})
+                        SportsTeamAllocation.objects.update_or_create(student=std, academic_year=selected_academic_year, defaults={'sports_team': TEAMS[other_index % num_teams]})
                         other_index += 1
                         total_updated += 1
 
                 verb = "shuffled and re-assigned" if action == 'shuffle' else "auto-assigned"
-                messages.success(request, f"Successfully {verb} {total_updated} UG students across the 4 sports teams with exact Boys & Girls gender equality for {selected_academic_year}.")
-                return redirect(f"{reverse('staffs:hod_sports_teams')}?academic_year={selected_academic_year}")
+                messages.success(request, f"Successfully {verb} {total_updated} UG students across {num_teams} active sports teams with Boys & Girls gender equality for {selected_academic_year}.")
+                return redirect(redirect_url)
 
         elif action == 'clear_teams':
             SportsTeamAllocation.objects.filter(academic_year=selected_academic_year).delete()
             messages.success(request, f"Cleared all sports team assignments for UG students for {selected_academic_year}.")
-            return redirect(f"{reverse('staffs:hod_sports_teams')}?academic_year={selected_academic_year}")
-
-    # Calculate Matrix Summaries: Boys Division, Girls Division, and Combined
-    boys_stats = {
-        'Team A': {'total': 0, 'year1': 0, 'year2': 0, 'year3': 0, 'year4': 0},
-        'Team B': {'total': 0, 'year1': 0, 'year2': 0, 'year3': 0, 'year4': 0},
-        'Team C': {'total': 0, 'year1': 0, 'year2': 0, 'year3': 0, 'year4': 0},
-        'Team D': {'total': 0, 'year1': 0, 'year2': 0, 'year3': 0, 'year4': 0},
-        'Unassigned': {'total': 0, 'year1': 0, 'year2': 0, 'year3': 0, 'year4': 0},
-    }
-
-    girls_stats = {
-        'Team A': {'total': 0, 'year1': 0, 'year2': 0, 'year3': 0, 'year4': 0},
-        'Team B': {'total': 0, 'year1': 0, 'year2': 0, 'year3': 0, 'year4': 0},
-        'Team C': {'total': 0, 'year1': 0, 'year2': 0, 'year3': 0, 'year4': 0},
-        'Team D': {'total': 0, 'year1': 0, 'year2': 0, 'year3': 0, 'year4': 0},
-        'Unassigned': {'total': 0, 'year1': 0, 'year2': 0, 'year3': 0, 'year4': 0},
-    }
-
-    combined_stats = {
-        'Team A': {'total': 0, 'boys': 0, 'girls': 0, 'year1': 0, 'year2': 0, 'year3': 0, 'year4': 0},
-        'Team B': {'total': 0, 'boys': 0, 'girls': 0, 'year1': 0, 'year2': 0, 'year3': 0, 'year4': 0},
-        'Team C': {'total': 0, 'boys': 0, 'girls': 0, 'year1': 0, 'year2': 0, 'year3': 0, 'year4': 0},
-        'Team D': {'total': 0, 'boys': 0, 'girls': 0, 'year1': 0, 'year2': 0, 'year3': 0, 'year4': 0},
-        'Unassigned': {'total': 0, 'boys': 0, 'girls': 0, 'year1': 0, 'year2': 0, 'year3': 0, 'year4': 0},
-    }
+            return redirect(redirect_url)
 
     all_students_all = get_ug_students()
-    
-    # Load allocations for the selected year
     allocations = SportsTeamAllocation.objects.filter(academic_year=selected_academic_year)
     alloc_dict = {a.student_id: a.sports_team for a in allocations}
-    
+
+    used_codes = set(alloc_dict.values())
+    display_teams = [t for t in all_teams if t.is_active or t.code in used_codes]
+    display_team_codes = {t.code for t in display_teams}
+
+    def empty_stat(include_gender=False):
+        d = {'total': 0, 'year1': 0, 'year2': 0, 'year3': 0, 'year4': 0}
+        if include_gender:
+            d['boys'] = 0
+            d['girls'] = 0
+        return d
+
+    boys_stats = {t.code: empty_stat() for t in display_teams}
+    boys_stats['Unassigned'] = empty_stat()
+    girls_stats = {t.code: empty_stat() for t in display_teams}
+    girls_stats['Unassigned'] = empty_stat()
+    combined_stats = {t.code: empty_stat(include_gender=True) for t in display_teams}
+    combined_stats['Unassigned'] = empty_stat(include_gender=True)
+
     total_boys_count = 0
     assigned_boys_count = 0
     total_girls_count = 0
@@ -11188,16 +12797,13 @@ def hod_sports_teams(request):
 
     for s in all_students_all:
         assigned_team = alloc_dict.get(s.pk)
-        t_key = assigned_team if assigned_team in TEAMS else 'Unassigned'
-        
-        # Also attach sports_team to the student object temporarily for the template to render it
+        t_key = assigned_team if assigned_team in display_team_codes else 'Unassigned'
         s.sports_team = t_key if t_key != 'Unassigned' else None
 
         sem = s.current_semester or 1
         yr = min(4, max(1, (sem + 1) // 2))
         p_info = getattr(s, 'personalinfo', None)
         gender = p_info.gender if (p_info and p_info.gender) else ''
-
         yr_field = f"year{yr}"
 
         if gender == 'Male':
@@ -11218,36 +12824,62 @@ def hod_sports_teams(request):
         combined_stats[t_key]['total'] += 1
         combined_stats[t_key][yr_field] += 1
 
-    boys_matrix_list = [
-        {'name': 'Team A (Red Dragons)', 'key': 'Team A', 'badge_class': 'badge-team-a', 'icon': 'ri-fire-fill', **boys_stats['Team A']},
-        {'name': 'Team B (Blue Falcons)', 'key': 'Team B', 'badge_class': 'badge-team-b', 'icon': 'ri-flashlight-fill', **boys_stats['Team B']},
-        {'name': 'Team C (Green Titans)', 'key': 'Team C', 'badge_class': 'badge-team-c', 'icon': 'ri-shield-flash-fill', **boys_stats['Team C']},
-        {'name': 'Team D (Yellow Eagles)', 'key': 'Team D', 'badge_class': 'badge-team-d', 'icon': 'ri-sun-fill', **boys_stats['Team D']},
-        {'name': 'Unassigned Boys', 'key': 'Unassigned', 'badge_class': 'badge-unassigned', 'icon': 'ri-question-line', **boys_stats['Unassigned']},
-    ]
+    alloc_counts_by_code = {t.code: combined_stats[t.code]['total'] for t in display_teams}
+    teams_for_cards = []
+    for t in all_teams:
+        style = _team_badge_style(t.color_hex)
+        teams_for_cards.append({
+            'obj': t,
+            'id': t.id,
+            'code': t.code,
+            'name': t.name,
+            'color_hex': t.color_hex,
+            'logo_url': t.logo.url if t.logo else '',
+            'is_active': t.is_active,
+            'student_count': alloc_counts_by_code.get(t.code, 0),
+            **style,
+        })
 
-    girls_matrix_list = [
-        {'name': 'Team A (Red Dragons)', 'key': 'Team A', 'badge_class': 'badge-team-a', 'icon': 'ri-fire-fill', **girls_stats['Team A']},
-        {'name': 'Team B (Blue Falcons)', 'key': 'Team B', 'badge_class': 'badge-team-b', 'icon': 'ri-flashlight-fill', **girls_stats['Team B']},
-        {'name': 'Team C (Green Titans)', 'key': 'Team C', 'badge_class': 'badge-team-c', 'icon': 'ri-shield-flash-fill', **girls_stats['Team C']},
-        {'name': 'Team D (Yellow Eagles)', 'key': 'Team D', 'badge_class': 'badge-team-d', 'icon': 'ri-sun-fill', **girls_stats['Team D']},
-        {'name': 'Unassigned Girls', 'key': 'Unassigned', 'badge_class': 'badge-unassigned', 'icon': 'ri-question-line', **girls_stats['Unassigned']},
-    ]
+    def build_matrix_rows(stats_map, unassigned_label):
+        rows = []
+        for t in display_teams:
+            style = _team_badge_style(t.color_hex)
+            rows.append({
+                'name': t.name,
+                'key': t.code,
+                'logo_url': t.logo.url if t.logo else '',
+                'color_hex': t.color_hex,
+                'is_active': t.is_active,
+                **style,
+                **stats_map[t.code],
+            })
+        rows.append({
+            'name': unassigned_label,
+            'key': 'Unassigned',
+            'logo_url': '',
+            'color_hex': '#64748b',
+            'bg_hex': '#f1f5f9',
+            'border_hex': '#cbd5e1',
+            'text_hex': '#475569',
+            'is_active': True,
+            **stats_map['Unassigned'],
+        })
+        return rows
 
-    combined_matrix_list = [
-        {'name': 'Team A (Red Dragons)', 'key': 'Team A', 'badge_class': 'badge-team-a', 'icon': 'ri-fire-fill', **combined_stats['Team A']},
-        {'name': 'Team B (Blue Falcons)', 'key': 'Team B', 'badge_class': 'badge-team-b', 'icon': 'ri-flashlight-fill', **combined_stats['Team B']},
-        {'name': 'Team C (Green Titans)', 'key': 'Team C', 'badge_class': 'badge-team-c', 'icon': 'ri-shield-flash-fill', **combined_stats['Team C']},
-        {'name': 'Team D (Yellow Eagles)', 'key': 'Team D', 'badge_class': 'badge-team-d', 'icon': 'ri-sun-fill', **combined_stats['Team D']},
-        {'name': 'Unassigned Students', 'key': 'Unassigned', 'badge_class': 'badge-unassigned', 'icon': 'ri-question-line', **combined_stats['Unassigned']},
-    ]
+    boys_matrix_list = build_matrix_rows(boys_stats, 'Unassigned Boys')
+    girls_matrix_list = build_matrix_rows(girls_stats, 'Unassigned Girls')
+    combined_matrix_list = build_matrix_rows(combined_stats, 'Unassigned Students')
 
     assigned_count = allocations.filter(student__in=all_students_all).values('student').distinct().count()
     unassigned_count = all_students_all.count() - assigned_count
+    team_choices = [(t.code, t.name) for t in active_teams]
 
     return render(request, 'staff/hod_sports_teams.html', {
         'staff': staff,
-        'team_choices': SPORTS_TEAM_CHOICES,
+        'team_choices': team_choices,
+        'all_teams': teams_for_cards,
+        'active_teams': active_teams,
+        'active_team_names': ", ".join(t.name for t in active_teams) or "None configured",
         'boys_matrix_list': boys_matrix_list,
         'girls_matrix_list': girls_matrix_list,
         'combined_matrix_list': combined_matrix_list,
@@ -11265,7 +12897,7 @@ def hod_sports_teams(request):
 
 def export_sports_teams(request):
     """
-    Excel (.xlsx) Export view for Sports Team Rosters with team color coding & separate Boys/Girls support.
+    Excel (.xlsx) Export view for Sports Team Rosters with dynamic team names & color coding.
     Filtered strictly for UG current 1st, 2nd, 3rd, and 4th year students (Sem 1-8), excluding PG & PhD.
     """
     if 'staff_id' not in request.session:
@@ -11280,15 +12912,18 @@ def export_sports_teams(request):
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
     from openpyxl.utils import get_column_letter
     from django.http import HttpResponse
-    from students.models import Student, SportsTeamAllocation
+    from students.models import Student, SportsTeam, SportsTeamAllocation
     
     selected_academic_year = request.GET.get('academic_year', '2025-2026')
     sel_gender = request.GET.get('gender', '')
     sel_team = request.GET.get('team', '')
 
+    team_map = SportsTeam.get_team_map()
+
     students_qs = Student.objects.select_related('personalinfo').filter(
         current_semester__gte=1,
-        current_semester__lte=8
+        current_semester__lte=8,
+        is_password_changed=True
     ).exclude(
         program_level__in=['PG', 'PHD']
     ).filter(
@@ -11311,25 +12946,16 @@ def export_sports_teams(request):
             team_student_ids = set(allocations.filter(sports_team=sel_team).values_list('student_id', flat=True))
             students_qs = students_qs.filter(roll_number__in=team_student_ids)
 
-    # Note: sorting by sports_team is complex without annotation, so we'll sort in python or just sort by gender and semester
-    students_qs = students_qs.order_by('personalinfo__gender', 'current_semester', 'roll_number')
-    
-    # Attach sports_team for rendering
     alloc_dict = {a.student_id: a.sports_team for a in allocations}
 
-    if sel_gender:
-        if sel_gender == 'Unspecified':
-            students_qs = students_qs.filter(Q(personalinfo__gender__isnull=True) | Q(personalinfo__gender=''))
-        else:
-            students_qs = students_qs.filter(personalinfo__gender=sel_gender)
-
-    if sel_team:
-        if sel_team == 'Unassigned':
-            students_qs = students_qs.filter(Q(sports_team__isnull=True) | Q(sports_team=''))
-        else:
-            students_qs = students_qs.filter(sports_team=sel_team)
-
-    students_qs = students_qs.order_by('sports_team', 'personalinfo__gender', 'current_semester', 'roll_number')
+    students_list = list(students_qs)
+    students_list.sort(key=lambda s: (
+        (team_map[alloc_dict[s.pk]].display_order if alloc_dict.get(s.pk) in team_map else 9999),
+        (alloc_dict.get(s.pk) or 'ZZZZ'),
+        (getattr(getattr(s, 'personalinfo', None), 'gender', '') or ''),
+        (s.current_semester or 1),
+        (s.roll_number or '')
+    ))
 
     wb = openpyxl.Workbook()
     ws = wb.active
@@ -11341,36 +12967,21 @@ def export_sports_teams(request):
         sheet_title = "Girls Sports Roster"
     ws.title = sheet_title
 
-    # Styling definitions
     header_font = Font(name='Calibri', size=11, bold=True, color='FFFFFF')
     header_fill = PatternFill(start_color='1E293B', end_color='1E293B', fill_type='solid')
 
-    team_styles = {
-        'Team A': {
-            'fill': PatternFill(start_color='FEE2E2', end_color='FEE2E2', fill_type='solid'),
-            'font': Font(name='Calibri', size=10, bold=True, color='991B1B'),
-            'label': 'Team A (Red Dragons)'
-        },
-        'Team B': {
-            'fill': PatternFill(start_color='E0F2FE', end_color='E0F2FE', fill_type='solid'),
-            'font': Font(name='Calibri', size=10, bold=True, color='075985'),
-            'label': 'Team B (Blue Falcons)'
-        },
-        'Team C': {
-            'fill': PatternFill(start_color='DCFCE7', end_color='DCFCE7', fill_type='solid'),
-            'font': Font(name='Calibri', size=10, bold=True, color='166534'),
-            'label': 'Team C (Green Titans)'
-        },
-        'Team D': {
-            'fill': PatternFill(start_color='FEF9C3', end_color='FEF9C3', fill_type='solid'),
-            'font': Font(name='Calibri', size=10, bold=True, color='854D0E'),
-            'label': 'Team D (Yellow Eagles)'
-        },
-        'Unassigned': {
-            'fill': PatternFill(start_color='F1F5F9', end_color='F1F5F9', fill_type='solid'),
-            'font': Font(name='Calibri', size=10, bold=False, color='64748B'),
-            'label': 'Unassigned'
+    team_styles = {}
+    for code, team_obj in team_map.items():
+        st = _team_badge_style(team_obj.color_hex)
+        team_styles[code] = {
+            'fill': PatternFill(start_color=st['excel_fill'], end_color=st['excel_fill'], fill_type='solid'),
+            'font': Font(name='Calibri', size=10, bold=True, color=st['excel_font']),
+            'label': team_obj.name,
         }
+    team_styles['Unassigned'] = {
+        'fill': PatternFill(start_color='F1F5F9', end_color='F1F5F9', fill_type='solid'),
+        'font': Font(name='Calibri', size=10, bold=False, color='64748B'),
+        'label': 'Unassigned',
     }
 
     thin_border = Border(
@@ -11383,7 +12994,6 @@ def export_sports_teams(request):
     headers = ['Roll Number', 'Register Number', 'Student Name', 'Gender', 'Academic Year', 'Semester', 'Sports Team']
     ws.append(headers)
 
-    # Style Header Row
     for col_num in range(1, len(headers) + 1):
         cell = ws.cell(row=1, column=col_num)
         cell.font = header_font
@@ -11391,8 +13001,7 @@ def export_sports_teams(request):
         cell.alignment = Alignment(horizontal='center', vertical='center')
         cell.border = thin_border
 
-    # Data Rows
-    for row_idx, s in enumerate(students_qs, start=2):
+    for row_idx, s in enumerate(students_list, start=2):
         sem = s.current_semester or 1
         yr = (sem + 1) // 2
         assigned_team = alloc_dict.get(s.pk)
@@ -11411,7 +13020,6 @@ def export_sports_teams(request):
             style_info['label']
         ])
 
-        # Style Data Cells
         for col_idx in range(1, 8):
             cell = ws.cell(row=row_idx, column=col_idx)
             cell.border = thin_border
@@ -11426,7 +13034,6 @@ def export_sports_teams(request):
             if col_idx == 7:
                 cell.font = style_info['font']
 
-    # Auto-adjust column widths
     for col in ws.columns:
         max_len = max(len(str(cell.value or '')) for cell in col)
         col_letter = get_column_letter(col[0].column)
@@ -11835,7 +13442,8 @@ def hod_club_master_schedule(request):
 
 def class_attendance_report(request):
     """
-    Class Incharge dashboard view to see overall and course-wise attendance stats for their students.
+    Class Incharge view to inspect entire class attendance across every course,
+    supporting both the active semester cohort and archived cohorts from DB.
     """
     if 'staff_id' not in request.session:
         return redirect('staffs:stafflogin')
@@ -11846,56 +13454,502 @@ def class_attendance_report(request):
     except Staff.DoesNotExist:
         return redirect('staffs:stafflogin')
 
-    if staff.role != 'Class Incharge' and staff.active_role != 'Class Incharge' and not staff.is_staff_admin:
+    if not (staff.has_role('Class Incharge') or staff.is_staff_admin or staff.is_hod):
         messages.error(request, "Access restricted to Class Incharges.")
         return redirect('staffs:staff_dashboard')
 
-    if not staff.assigned_semester:
+    target_semester = staff.assigned_semester
+    target_batch = staff.assigned_batch
+    if (staff.is_hod or staff.is_staff_admin) and request.GET.get('semester', '').isdigit():
+        target_semester = int(request.GET.get('semester'))
+        target_batch = request.GET.get('batch', 'All')
+
+    if not target_semester:
         messages.error(request, "You are not assigned to a specific semester.")
         return redirect('staffs:staff_dashboard')
 
-    from students.models import Student, StudentAttendance
+    from students.models import Student, StudentAttendance, SemesterAttendanceArchive
     from .models import Subject
 
-    if staff.assigned_batch and staff.assigned_batch != 'All':
-        students = Student.objects.filter(current_semester=staff.assigned_semester, lab_batch=staff.assigned_batch).order_by('roll_number')
-    else:
-        students = Student.objects.filter(current_semester=staff.assigned_semester).order_by('roll_number')
-
-    subjects = Subject.objects.filter(semester=staff.assigned_semester).order_by('code')
+    archive_qs_base = SemesterAttendanceArchive.objects.filter(semester=target_semester)
+    if target_batch in ['A', 'B']:
+        archive_qs_base = archive_qs_base.filter(student_lab_batch=target_batch)
+    available_archive_years = list(
+        archive_qs_base.values_list('academic_year', flat=True).distinct().order_by('-academic_year')
+    )
+    selected_archive_ay = request.GET.get('archive_ay', '').strip()
 
     student_stats = []
-    for student in students:
-        overall_total = 0
-        overall_present = 0
-        course_stats = []
-        for subject in subjects:
-            attendance_entries = StudentAttendance.objects.filter(student=student, subject=subject)
-            total = attendance_entries.count()
-            present = attendance_entries.filter(status='Present').count()
-            overall_total += total
-            overall_present += present
-            
-            percentage = (present / total * 100) if total > 0 else 0
-            course_stats.append({
-                'subject': subject,
-                'total': total,
-                'present': present,
-                'percentage': round(percentage, 1)
+    course_columns = []
+
+    if selected_archive_ay:
+        arch_rows = archive_qs_base.filter(
+            academic_year=selected_archive_ay
+        ).select_related('student', 'subject').order_by('student_roll_number', 'subject_code')
+
+        # Build distinct ordered courses across the archived cohort
+        seen_codes = {}
+        by_student = {}
+        for rec in arch_rows:
+            if rec.subject_code not in seen_codes:
+                seen_codes[rec.subject_code] = {
+                    'code': rec.subject_code,
+                    'name': rec.subject_name,
+                    'subject_type': rec.subject_type,
+                }
+            roll = rec.student_roll_number
+            if roll not in by_student:
+                by_student[roll] = {
+                    'student': rec.student,
+                    'records': {},
+                }
+            by_student[roll]['records'][rec.subject_code] = rec
+
+        course_columns = sorted(seen_codes.values(), key=lambda c: c['code'])
+        for roll in sorted(by_student.keys()):
+            entry = by_student[roll]
+            overall_total = 0
+            overall_present = 0
+            course_stats = []
+            for col in course_columns:
+                rec = entry['records'].get(col['code'])
+                if rec:
+                    overall_total += rec.total_classes
+                    overall_present += rec.attended_count
+                    course_stats.append({
+                        'subject': col,
+                        'total': rec.total_classes,
+                        'present': rec.attended_count,
+                        'od': rec.od_count,
+                        'absent': rec.absent_count,
+                        'percentage': round(rec.attendance_percentage, 1),
+                    })
+                else:
+                    course_stats.append({
+                        'subject': col,
+                        'total': 0,
+                        'present': 0,
+                        'od': 0,
+                        'absent': 0,
+                        'percentage': 0,
+                    })
+            overall_pct = round((overall_present / overall_total * 100), 1) if overall_total > 0 else 0.0
+            student_stats.append({
+                'student': entry['student'],
+                'overall_percentage': overall_pct,
+                'overall_present': overall_present,
+                'overall_total': overall_total,
+                'course_stats': course_stats,
+                'is_low': overall_total > 0 and overall_pct < 75,
             })
-            
-        overall_percentage = (overall_present / overall_total * 100) if overall_total > 0 else 0
-        student_stats.append({
-            'student': student,
-            'overall_percentage': round(overall_percentage, 1),
-            'course_stats': course_stats,
-            'is_low': overall_percentage < 75
-        })
+        subjects = course_columns
+    else:
+        if target_batch and target_batch != 'All':
+            students = Student.objects.filter(current_semester=target_semester, lab_batch=target_batch).order_by('roll_number')
+        else:
+            students = Student.objects.filter(current_semester=target_semester).order_by('roll_number')
+
+        subjects = Subject.objects.filter(semester=target_semester).order_by('code')
+        from .utils import get_calendar_holiday_dates
+        cal_holiday_dates = get_calendar_holiday_dates()
+
+        for student in students:
+            overall_total = 0
+            overall_present = 0
+            course_stats = []
+            for subject in subjects:
+                attendance_entries = StudentAttendance.objects.filter(student=student, subject=subject).exclude(status='Holiday')
+                if cal_holiday_dates:
+                    attendance_entries = attendance_entries.exclude(date__in=cal_holiday_dates)
+                total = attendance_entries.count()
+                present_only = attendance_entries.filter(status='Present').count()
+                od_count = attendance_entries.filter(status='OD').count()
+                present = present_only + od_count
+                absent_count = attendance_entries.filter(status='Absent').count()
+                overall_total += total
+                overall_present += present
+
+                percentage = (present / total * 100) if total > 0 else 0
+                course_stats.append({
+                    'subject': subject,
+                    'total': total,
+                    'present': present,
+                    'od': od_count,
+                    'absent': absent_count,
+                    'percentage': round(percentage, 1)
+                })
+
+            overall_percentage = (overall_present / overall_total * 100) if overall_total > 0 else 0
+            student_stats.append({
+                'student': student,
+                'overall_percentage': round(overall_percentage, 1),
+                'overall_present': overall_present,
+                'overall_total': overall_total,
+                'course_stats': course_stats,
+                'is_low': overall_total > 0 and overall_percentage < 75
+            })
 
     return render(request, 'staff/class_attendance_report.html', {
         'staff': staff,
         'students_stats': student_stats,
         'subjects': subjects,
-        'semester': staff.assigned_semester,
-        'batch': staff.assigned_batch
+        'semester': target_semester,
+        'batch': target_batch,
+        'available_archive_years': available_archive_years,
+        'selected_archive_ay': selected_archive_ay,
+    })
+
+
+def historical_attendance(request):
+    """
+    Historical & Archived Attendance Console (Semester-wise & Paginated for 300+ students):
+    - HOD / Admin / Attendance Incharge: browse all semesters -> student matrix / course tables / detailed logs + manual DB save.
+    - Class Incharge: view archived cohorts for their assigned class (and optionally courses they taught).
+    - Course Staff: view all previously taken courses' historical attendance even after students promoted.
+    """
+    if 'staff_id' not in request.session:
+        return redirect('staffs:stafflogin')
+
+    staff = Staff.objects.filter(staff_id=request.session['staff_id']).first()
+    if not staff:
+        return redirect('staffs:stafflogin')
+
+    from django.core.paginator import Paginator
+    from django.db.models import Q, Sum, Avg, Count, Max
+    from students.models import SemesterAttendanceArchive
+    from .utils import resolve_academic_year
+
+    is_hod_or_admin = bool(
+        staff.is_hod or staff.is_admin or staff.is_staff_admin or staff.has_role('Attendance Incharge')
+    )
+    is_class_ic = staff.has_role('Class Incharge') and bool(staff.assigned_semester)
+
+    requested_scope = request.GET.get('scope', '').strip()
+    if is_hod_or_admin:
+        scope = requested_scope if requested_scope in ('all', 'my_courses', 'my_class') else 'all'
+    elif is_class_ic:
+        scope = requested_scope if requested_scope in ('my_class', 'my_courses') else 'my_class'
+    else:
+        scope = 'my_courses'
+
+    base_qs = SemesterAttendanceArchive.objects.select_related(
+        'student', 'subject', 'course_staff', 'primary_staff', 'archived_by'
+    )
+
+    if scope == 'my_courses':
+        scoped_qs = base_qs.filter(
+            Q(course_staff=staff)
+            | Q(primary_staff=staff)
+            | Q(subject__staff=staff)
+            | Q(subject__staff_batch_b=staff)
+            | Q(subject__assistant_staff=staff)
+            | Q(subject__assistant_staff_batch_b=staff)
+        ).distinct()
+    elif scope == 'my_class' and staff.assigned_semester:
+        scoped_qs = base_qs.filter(semester=staff.assigned_semester)
+        if staff.assigned_batch in ('A', 'B'):
+            scoped_qs = scoped_qs.filter(student_lab_batch=staff.assigned_batch)
+    elif is_hod_or_admin:
+        scoped_qs = base_qs
+    else:
+        scoped_qs = base_qs.filter(Q(course_staff=staff) | Q(primary_staff=staff))
+
+    available_years = list(
+        scoped_qs.values_list('academic_year', flat=True).distinct().order_by('-academic_year')
+    )
+    available_semesters = list(
+        scoped_qs.values_list('semester', flat=True).distinct().order_by('semester')
+    )
+
+    selected_ay = request.GET.get('academic_year', '').strip()
+    raw_sem = request.GET.get('semester', '').strip()
+    selected_course = request.GET.get('subject_code', '').strip()
+    selected_batch = request.GET.get('batch', '').strip()
+    selected_status = request.GET.get('status', '').strip()
+    search_query = request.GET.get('q', '').strip()
+    export_csv = request.GET.get('export', '').strip() == 'csv'
+    requested_view = request.GET.get('view', '').strip()
+
+    try:
+        per_page = int(request.GET.get('per_page', 50))
+        if per_page not in (25, 50, 100):
+            per_page = 50
+    except (TypeError, ValueError):
+        per_page = 50
+
+    # Smart semester default: if exactly 1 semester exists and user didn't pick "all", open it directly
+    if raw_sem == 'all':
+        selected_sem = 'all'
+        effective_sem_int = None
+    elif raw_sem.isdigit() and 1 <= int(raw_sem) <= 8:
+        selected_sem = raw_sem
+        effective_sem_int = int(raw_sem)
+    elif not raw_sem and len(available_semesters) == 1 and not selected_course and not search_query:
+        effective_sem_int = available_semesters[0]
+        selected_sem = str(effective_sem_int)
+    else:
+        selected_sem = ''
+        effective_sem_int = None
+
+    # Semester-wise summary strip (respecting Academic Year filter if chosen)
+    sem_stats_base = scoped_qs.filter(academic_year=selected_ay) if selected_ay else scoped_qs
+    semester_directory = list(
+        sem_stats_base.values('semester', 'academic_year').annotate(
+            student_count=Count('student_id', distinct=True),
+            course_count=Count('subject_code', distinct=True),
+            record_count=Count('id'),
+            avg_pct=Avg('attendance_percentage'),
+            deficit_count=Count('id', filter=Q(total_classes__gt=0, attendance_percentage__lt=75.0)),
+            last_saved=Max('archived_at'),
+        ).order_by('-academic_year', 'semester')
+    )
+    semester_tabs = list(
+        sem_stats_base.values('semester').annotate(
+            student_count=Count('student_id', distinct=True),
+            course_count=Count('subject_code', distinct=True),
+        ).order_by('semester')
+    )
+
+    # Course dropdown options scoped to AY + Semester if selected
+    courses_dropdown_qs = sem_stats_base
+    if effective_sem_int:
+        courses_dropdown_qs = courses_dropdown_qs.filter(semester=effective_sem_int)
+    available_courses = list(
+        courses_dropdown_qs.values('subject_code', 'subject_name').distinct().order_by('subject_code')
+    )
+
+    filtered_qs = scoped_qs
+    if selected_ay:
+        filtered_qs = filtered_qs.filter(academic_year=selected_ay)
+    if effective_sem_int:
+        filtered_qs = filtered_qs.filter(semester=effective_sem_int)
+    if selected_course:
+        filtered_qs = filtered_qs.filter(subject_code=selected_course)
+    if selected_batch in ('A', 'B'):
+        filtered_qs = filtered_qs.filter(student_lab_batch=selected_batch)
+    if search_query:
+        filtered_qs = filtered_qs.filter(
+            Q(student_roll_number__icontains=search_query)
+            | Q(student_name__icontains=search_query)
+            | Q(subject_code__icontains=search_query)
+            | Q(subject_name__icontains=search_query)
+            | Q(course_staff_name__icontains=search_query)
+        )
+
+    if export_csv:
+        import csv
+        from django.http import HttpResponse
+
+        export_qs = filtered_qs
+        if selected_status == 'deficit':
+            export_qs = export_qs.filter(total_classes__gt=0, attendance_percentage__lt=75.0)
+        elif selected_status == 'safe':
+            export_qs = export_qs.filter(attendance_percentage__gte=75.0)
+        elif selected_status == 'warning':
+            export_qs = export_qs.filter(attendance_percentage__gte=60.0, attendance_percentage__lt=75.0)
+        elif selected_status == 'critical':
+            export_qs = export_qs.filter(total_classes__gt=0, attendance_percentage__lt=60.0)
+
+        fname = f"historical_attendance_sem{effective_sem_int}" if effective_sem_int else "historical_attendance"
+        response = HttpResponse(content_type='text/csv')
+        response['Content-Disposition'] = f'attachment; filename="{fname}.csv"'
+        writer = csv.writer(response)
+        writer.writerow([
+            'Academic Year', 'Semester', 'Subject Code', 'Subject Name', 'Course Staff',
+            'Roll Number', 'Student Name', 'Batch', 'Present', 'OD', 'Attended',
+            'Absent', 'Conducted', 'Percentage', 'Source', 'Archived At'
+        ])
+        for row in export_qs.order_by('-academic_year', 'semester', 'subject_code', 'student_roll_number'):
+            writer.writerow([
+                row.academic_year,
+                row.semester,
+                row.subject_code,
+                row.subject_name,
+                row.course_staff_name or '-',
+                f'="{row.student_roll_number}"',
+                row.student_name,
+                row.student_lab_batch,
+                row.present_count,
+                row.od_count,
+                row.attended_count,
+                row.absent_count,
+                row.total_classes,
+                f"{row.attendance_percentage}%",
+                row.get_archive_source_display(),
+                row.archived_at.strftime('%Y-%m-%d %H:%M') if row.archived_at else '',
+            ])
+        return response
+
+    # Determine active display mode
+    # directory: semester-first overview when multiple semesters exist & no specific filter chosen
+    # matrix: 1 row per student with all course columns (ideal for 300+ students in a semester)
+    # courses: clean course-wise summary table
+    # records: paginated per-student-per-course log table
+    if requested_view in ('directory', 'matrix', 'courses', 'records'):
+        view_mode = requested_view
+    elif selected_course:
+        view_mode = 'records'
+    elif effective_sem_int and scope in ('all', 'my_class'):
+        view_mode = 'matrix'
+    elif scope == 'my_courses':
+        view_mode = 'courses'
+    elif search_query:
+        view_mode = 'records'
+    elif len(semester_directory) > 1 and not effective_sem_int:
+        view_mode = 'directory'
+    else:
+        view_mode = 'courses'
+
+    # Fall back gracefully if matrix is requested without a specific semester
+    if view_mode == 'matrix' and not effective_sem_int:
+        view_mode = 'directory' if semester_directory else 'records'
+
+    course_summaries = list(
+        filtered_qs.values(
+            'academic_year', 'semester', 'subject_code', 'subject_name', 'subject_type', 'course_staff_name'
+        ).annotate(
+            student_count=Count('student_id', distinct=True),
+            avg_pct=Avg('attendance_percentage'),
+            safe_count=Count('id', filter=Q(attendance_percentage__gte=75.0)),
+            deficit_count=Count('id', filter=Q(total_classes__gt=0, attendance_percentage__lt=75.0)),
+        ).order_by('-academic_year', 'semester', 'subject_code')
+    )
+
+    matrix_courses = []
+    matrix_page_obj = None
+    matrix_rows = []
+    records_page_obj = None
+
+    if view_mode == 'matrix' and effective_sem_int:
+        matrix_courses = list(
+            filtered_qs.values('subject_code', 'subject_name').distinct().order_by('subject_code')
+        )
+        # Group by student in SQL, then paginate distinct students cleanly (50/page for 300+ students)
+        student_agg_qs = filtered_qs.values(
+            'student_id', 'student_roll_number', 'student_name', 'student_lab_batch'
+        ).annotate(
+            sum_att=Sum('attended_count'),
+            sum_tot=Sum('total_classes'),
+        ).order_by('student_roll_number')
+
+        student_list = []
+        for s_row in student_agg_qs:
+            att = s_row['sum_att'] or 0
+            tot = s_row['sum_tot'] or 0
+            ov_pct = round((att / tot) * 100, 1) if tot > 0 else 0.0
+            if selected_status == 'deficit' and not (tot > 0 and ov_pct < 75.0):
+                continue
+            if selected_status == 'safe' and not (ov_pct >= 75.0):
+                continue
+            if selected_status == 'warning' and not (60.0 <= ov_pct < 75.0):
+                continue
+            if selected_status == 'critical' and not (tot > 0 and ov_pct < 60.0):
+                continue
+            s_row['overall_pct'] = ov_pct
+            s_row['overall_attended'] = att
+            s_row['overall_total'] = tot
+            s_row['is_low'] = tot > 0 and ov_pct < 75.0
+            student_list.append(s_row)
+
+        paginator = Paginator(student_list, per_page)
+        matrix_page_obj = paginator.get_page(request.GET.get('page', 1))
+        page_student_ids = [item['student_id'] for item in matrix_page_obj.object_list]
+
+        page_cells = {}
+        if page_student_ids:
+            for rec in filtered_qs.filter(student_id__in=page_student_ids).order_by('-archived_at'):
+                cell_key = (rec.student_id, rec.subject_code)
+                if cell_key not in page_cells:
+                    page_cells[cell_key] = rec
+
+        for s_row in matrix_page_obj.object_list:
+            cells = []
+            for mc in matrix_courses:
+                rec = page_cells.get((s_row['student_id'], mc['subject_code']))
+                if rec:
+                    cells.append({
+                        'exists': True,
+                        'subject_code': mc['subject_code'],
+                        'percentage': round(rec.attendance_percentage, 1),
+                        'attended': rec.attended_count,
+                        'total': rec.total_classes,
+                        'od': rec.od_count,
+                        'is_low': rec.total_classes > 0 and rec.attendance_percentage < 75.0,
+                    })
+                else:
+                    cells.append({'exists': False, 'subject_code': mc['subject_code']})
+            matrix_rows.append({
+                'roll_number': s_row['student_roll_number'],
+                'name': s_row['student_name'],
+                'batch': s_row['student_lab_batch'],
+                'overall_pct': s_row['overall_pct'],
+                'overall_attended': s_row['overall_attended'],
+                'overall_total': s_row['overall_total'],
+                'is_low': s_row['is_low'],
+                'cells': cells,
+            })
+
+    if view_mode == 'records':
+        rec_qs = filtered_qs
+        if selected_status == 'deficit':
+            rec_qs = rec_qs.filter(total_classes__gt=0, attendance_percentage__lt=75.0)
+        elif selected_status == 'safe':
+            rec_qs = rec_qs.filter(attendance_percentage__gte=75.0)
+        elif selected_status == 'warning':
+            rec_qs = rec_qs.filter(attendance_percentage__gte=60.0, attendance_percentage__lt=75.0)
+        elif selected_status == 'critical':
+            rec_qs = rec_qs.filter(total_classes__gt=0, attendance_percentage__lt=60.0)
+
+        rec_paginator = Paginator(
+            rec_qs.order_by('student_roll_number', 'subject_code', '-academic_year'),
+            per_page,
+        )
+        records_page_obj = rec_paginator.get_page(request.GET.get('page', 1))
+
+    summary_stats = filtered_qs.aggregate(
+        total_records=Count('id'),
+        avg_percentage=Avg('attendance_percentage'),
+        distinct_students=Count('student_id', distinct=True),
+        distinct_courses=Count('subject_code', distinct=True),
+        deficit_records=Count('id', filter=Q(total_classes__gt=0, attendance_percentage__lt=75.0)),
+    )
+
+    # Query string helper without 'page' or 'view' for crisp tab/pagination URLs
+    qd = request.GET.copy()
+    qd.pop('page', None)
+    base_qs_no_page = qd.urlencode()
+    qd_no_view = qd.copy()
+    qd_no_view.pop('view', None)
+    base_qs_no_view = qd_no_view.urlencode()
+
+    return render(request, 'staff/historical_attendance.html', {
+        'staff': staff,
+        'scope': scope,
+        'view_mode': view_mode,
+        'is_hod_or_admin': is_hod_or_admin,
+        'is_class_ic': is_class_ic,
+        'semester_tabs': semester_tabs,
+        'semester_directory': semester_directory,
+        'course_summaries': course_summaries,
+        'matrix_courses': matrix_courses,
+        'matrix_rows': matrix_rows,
+        'matrix_page_obj': matrix_page_obj,
+        'records_page_obj': records_page_obj,
+        'records': records_page_obj.object_list if records_page_obj else [],
+        'summary_stats': summary_stats,
+        'available_years': available_years,
+        'available_semesters': available_semesters,
+        'available_courses': available_courses,
+        'selected_ay': selected_ay,
+        'selected_sem': selected_sem,
+        'effective_sem_int': effective_sem_int,
+        'selected_course': selected_course,
+        'selected_batch': selected_batch,
+        'selected_status': selected_status,
+        'search_query': search_query,
+        'per_page': per_page,
+        'base_qs_no_page': base_qs_no_page,
+        'base_qs_no_view': base_qs_no_view,
+        'default_academic_year': resolve_academic_year(),
+        'semester_range': range(1, 9),
     })

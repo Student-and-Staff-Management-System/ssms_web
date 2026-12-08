@@ -193,7 +193,9 @@
                     {{ req.requester.name }}
                 </div>
 
-                {% if req.date <= today %}
+                {% if req.is_holiday %}
+                <button class="btn btn-disabled" title="Declared Holiday in Academic Calendar">Holiday (No Attendance)</button>
+                {% elif req.date <= today %}
                 <a href="{% url 'staffs:manage_attendance' req.subject.id %}?date={{ req.date|date:'Y-m-d' }}" class="btn">Mark Attendance</a>
                 {% else %}
                 <button class="btn btn-disabled" title="You can only mark attendance on or after the scheduled date.">Mark Attendance (Upcoming)</button>

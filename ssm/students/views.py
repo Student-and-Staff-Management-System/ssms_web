@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 from .models import (
     Student, PersonalInfo, BankDetails, AcademicHistory, DiplomaDetails, UGDetails, PGDetails, PhDDetails,
     ScholarshipInfo, StudentDocuments, OtherDetails, Caste, StudentMarks, StudentAttendance,
-    StudentSkill, StudentProject, LeaveRequest, StudentGPA, BonafideRequest, DocumentRequest, ScholarshipApplication
+    StudentSkill, StudentProject, StudentNPTELCertificate, LeaveRequest, StudentGPA, BonafideRequest, DocumentRequest, ScholarshipApplication
 )
 from . import ai_utils
 from django.template.loader import get_template
@@ -119,15 +119,51 @@ def class_timetable(request):
         return redirect('student_login')
         
     student = Student.objects.get(roll_number=request.session['student_roll_number'])
-    entries = Timetable.objects.filter(semester=student.current_semester).select_related('subject', 'staff')
-    
+    from staffs.models import SemesterSetting, PublishedTimetableVersion
+    from staffs.utils import filter_active_timetable_qs
+    from django.utils import timezone
+
+    today_date = timezone.localtime(timezone.now()).date()
+    semester_disabled = not SemesterSetting.is_semester_enabled(student.current_semester)
+
     days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday']
     timetable_data = {day: [None]*7 for day in days}
-    
-    for entry in entries:
-        if 1 <= entry.period <= 7:
-            if entry.batch == 'All' or entry.batch == student.lab_batch:
-                timetable_data[entry.day][entry.period-1] = entry
+    effective_from_date = None
+    effective_to_date = None
+
+    if not semester_disabled:
+        base_qs = filter_active_timetable_qs(
+            Timetable.objects.filter(semester=student.current_semester),
+            target_date=today_date,
+            require_published=True,
+            check_dates=True,
+            check_semester_enabled=True,
+        ).select_related('subject', 'staff')
+
+        # Choose a single active academic year to avoid mixing entries across years
+        active_ver = PublishedTimetableVersion.objects.filter(
+            semester=student.current_semester,
+            is_active=True
+        ).order_by('-academic_year', '-published_at').first()
+        selected_ay = None
+        if active_ver and base_qs.filter(academic_year=active_ver.academic_year).exists():
+            selected_ay = active_ver.academic_year
+        else:
+            selected_ay = base_qs.order_by('-academic_year').values_list('academic_year', flat=True).first()
+
+        entries = base_qs.filter(academic_year=selected_ay) if selected_ay else Timetable.objects.none()
+
+        for entry in entries:
+            if not effective_from_date and entry.from_date:
+                effective_from_date = entry.from_date
+            if not effective_to_date and entry.to_date:
+                effective_to_date = entry.to_date
+            if 1 <= entry.period <= 7:
+                if entry.batch == 'All' or entry.batch == student.lab_batch:
+                    curr = timetable_data[entry.day][entry.period - 1]
+                    # Prefer batch-specific entry over 'All' if both exist
+                    if curr is None or (curr.batch == 'All' and entry.batch == student.lab_batch):
+                        timetable_data[entry.day][entry.period-1] = entry
 
     def build_row_cells(periods):
         """
@@ -199,6 +235,9 @@ def class_timetable(request):
     return render(request, 'student_class_timetable.html', {
         'student': student,
         'timetable_rows': processed_rows,
+        'semester_disabled': semester_disabled,
+        'effective_from_date': effective_from_date,
+        'effective_to_date': effective_to_date,
     })
 def service_unavailable(request):
     return render(request, 'service.html')
@@ -463,9 +502,16 @@ def student_dashboard(request):
         (Q(end_date__isnull=True) | Q(end_date__gte=today))
     ).order_by('-date', '-id')
 
-    # Calculate Attendance (Current Semester Only)
-    total_classes = StudentAttendance.objects.filter(student=student, subject__semester=student.current_semester).exclude(status='Holiday').count()
-    present_classes = StudentAttendance.objects.filter(student=student, subject__semester=student.current_semester, status__in=['Present', 'OD']).count()
+    # Calculate Attendance (Current Semester Only, excluding Holidays & Academic Calendar holidays)
+    from staffs.utils import get_calendar_holiday_dates
+    cal_holiday_dates = get_calendar_holiday_dates()
+    cur_att_qs = StudentAttendance.objects.filter(
+        student=student, subject__semester=student.current_semester
+    ).exclude(status='Holiday')
+    if cal_holiday_dates:
+        cur_att_qs = cur_att_qs.exclude(date__in=cal_holiday_dates)
+    total_classes = cur_att_qs.count()
+    present_classes = cur_att_qs.filter(status__in=['Present', 'OD']).count()
     attendance_percentage = 0
     if total_classes > 0:
         attendance_percentage = round((present_classes / total_classes) * 100, 1)
@@ -484,8 +530,11 @@ def student_dashboard(request):
         subject_data = []
         for sub in current_subs:
             # Calculate Subject Attendance
-            sub_total = StudentAttendance.objects.filter(student=student, subject=sub).exclude(status='Holiday').count()
-            sub_present = StudentAttendance.objects.filter(student=student, subject=sub, status__in=['Present', 'OD']).count()
+            sub_qs = StudentAttendance.objects.filter(student=student, subject=sub).exclude(status='Holiday')
+            if cal_holiday_dates:
+                sub_qs = sub_qs.exclude(date__in=cal_holiday_dates)
+            sub_total = sub_qs.count()
+            sub_present = sub_qs.filter(status__in=['Present', 'OD']).count()
             sub_attn = round((sub_present / sub_total) * 100, 1) if sub_total > 0 else 0
 
             try:
@@ -602,9 +651,10 @@ def student_dashboard(request):
     calendar_data = get_attendance_calendar_data(student)
 
     # Fetch Sports Team Allocation
-    from students.models import SportsTeamAllocation
+    from students.models import SportsTeam, SportsTeamAllocation
+    SportsTeam.ensure_defaults()
     sports_allocation = SportsTeamAllocation.objects.filter(student=student).order_by('-academic_year').first()
-    print(f"DEBUG: sports_allocation for {student.roll_number} = {sports_allocation}")
+    sports_team_obj = sports_allocation.get_team_obj() if sports_allocation else student.get_sports_team_obj()
 
     _completion_data = get_profile_completion_data(student)
     context = {
@@ -631,6 +681,8 @@ def student_dashboard(request):
         'profile_missing_fields': _completion_data['missing_fields'],
         'is_profile_complete': student.is_profile_complete,
         'sports_allocation': sports_allocation,
+        'sports_team_obj': sports_team_obj,
+        'nptel_certificates': student.nptel_certificates.all(),
     }
     
     # New Logic: If profile is incomplete, show the status page instead of dashboard
@@ -860,40 +912,71 @@ def calculate_profile_completion(student):
     return get_profile_completion_data(student)['percentage']
 
 def get_attendance_calendar_data(student):
-    """Helper to prepare attendance data for calendar."""
+    """Helper to prepare attendance data for calendar, reflecting Academic Calendar Holidays."""
     from .models import StudentAttendance
+    from staffs.models import AcademicCalendarOverride
+
+    cal_holidays = {
+        ov.date: (ov.title or 'Holiday')
+        for ov in AcademicCalendarOverride.objects.filter(day_type='Holiday')
+    }
+
     all_attendance = StudentAttendance.objects.filter(student=student).select_related('subject')
     calendar_data = {}
-    
+
     for record in all_attendance:
         date_key = record.date.strftime('%Y-%m-%d')
         if date_key not in calendar_data:
             calendar_data[date_key] = {
                 'present_count': 0,
                 'absent_count': 0,
+                'holiday_count': 0,
+                'is_cal_holiday': record.date in cal_holidays,
+                'holiday_title': cal_holidays.get(record.date, ''),
                 'classes': []
             }
-        
+
+        eff_status = 'Holiday' if record.date in cal_holidays else record.status
         calendar_data[date_key]['classes'].append({
             'subject': record.subject.code if record.subject else 'General',
-            'status': record.status
+            'status': eff_status
         })
-        
-        if record.status == 'Present':
+
+        if eff_status in ('Present', 'OD'):
             calendar_data[date_key]['present_count'] += 1
+        elif eff_status == 'Holiday':
+            calendar_data[date_key]['holiday_count'] += 1
         else:
             calendar_data[date_key]['absent_count'] += 1
-            
+
+    # Ensure every Academic Calendar Holiday appears on the student's calendar cleanly
+    for h_date, h_title in cal_holidays.items():
+        date_key = h_date.strftime('%Y-%m-%d')
+        if date_key not in calendar_data:
+            calendar_data[date_key] = {
+                'present_count': 0,
+                'absent_count': 0,
+                'holiday_count': 1,
+                'is_cal_holiday': True,
+                'holiday_title': h_title,
+                'classes': [{
+                    'subject': 'Academic Calendar',
+                    'status': f'Holiday ({h_title})' if h_title and h_title != 'Holiday' else 'Holiday',
+                }],
+            }
+
     # Finalize colors
     final_calendar_data = {}
     for d, info in calendar_data.items():
-        if info['present_count'] == 0 and info['absent_count'] > 0:
-             dot_color = 'red' # Fully Absent
+        if info['is_cal_holiday'] or (info['holiday_count'] > 0 and info['present_count'] == 0 and info['absent_count'] == 0):
+            dot_color = 'holiday'
+        elif info['present_count'] == 0 and info['absent_count'] > 0:
+            dot_color = 'red'  # Fully Absent
         elif info['present_count'] > 0 and info['absent_count'] > 0:
-             dot_color = 'orange' # Partial
+            dot_color = 'orange'  # Partial
         else:
-             dot_color = 'green' # All Present (or no classes?)
-             
+            dot_color = 'green'  # All Present
+
         final_calendar_data[d] = {
             'color': dot_color,
             'details': info['classes']
@@ -912,7 +995,8 @@ def student_profile(request):
     
     # Copy of the fetching logic from old dashboard
     from staffs.models import News
-    from students.models import SportsTeamAllocation
+    from students.models import SportsTeam, SportsTeamAllocation
+    SportsTeam.ensure_defaults()
     def get_related_or_none(model_class, student_obj):
         try:
             return model_class.objects.get(student=student_obj)
@@ -920,6 +1004,8 @@ def student_profile(request):
             return None
 
     _completion_data = get_profile_completion_data(student)
+    sports_allocation = SportsTeamAllocation.objects.filter(student=student).order_by('-academic_year').first()
+    sports_team_obj = sports_allocation.get_team_obj() if sports_allocation else student.get_sports_team_obj()
     context = {
         'student': student,
         'diploma': get_related_or_none(DiplomaDetails, student),
@@ -929,7 +1015,9 @@ def student_profile(request):
         'other_details': get_related_or_none(OtherDetails, student),
         'profile_completion_percentage': _completion_data['percentage'],
         'profile_missing_fields': _completion_data['missing_fields'],
-        'sports_allocation': SportsTeamAllocation.objects.filter(student=student).order_by('-academic_year').first(),
+        'sports_allocation': sports_allocation,
+        'sports_team_obj': sports_team_obj,
+        'nptel_certificates': student.nptel_certificates.all(),
     }
     return render(request, 'student_profile.html', context)
 
@@ -1021,6 +1109,7 @@ def student_editprofile(request):
         'otherdetails': other_details,
         'skills': student.skills.all(),
         'projects': student.projects.all(),
+        'nptel_certificates': student.nptel_certificates.all(),
     }
     return render(request, 'studedit.html', context)
 
@@ -1210,8 +1299,10 @@ def student_attendance(request):
         return redirect('student_login')
     
     from staffs.models import Subject
-    from .models import StudentAttendance
-    
+    from staffs.utils import get_calendar_holiday_dates
+    from .models import StudentAttendance, SemesterAttendanceArchive, StudentGPA
+
+    cal_holiday_dates = get_calendar_holiday_dates()
     subjects = Subject.objects.filter(semester=student.current_semester).order_by('code')
     
     theory_data = []
@@ -1230,10 +1321,13 @@ def student_attendance(request):
             student=student,
             subject=subject
         )
-        total_classes = attendance_entries.exclude(status='Holiday').count()
-        present_count = attendance_entries.filter(status__in=['Present', 'OD']).count()
-        absent_count = attendance_entries.filter(status='Absent').count()
-        holiday_count = attendance_entries.filter(status='Holiday').count()
+        non_cal_entries = attendance_entries.exclude(date__in=cal_holiday_dates) if cal_holiday_dates else attendance_entries
+        cal_hol_cnt = attendance_entries.filter(date__in=cal_holiday_dates).count() if cal_holiday_dates else 0
+
+        total_classes = non_cal_entries.exclude(status='Holiday').count()
+        present_count = non_cal_entries.filter(status__in=['Present', 'OD']).count()
+        absent_count = non_cal_entries.filter(status='Absent').count()
+        holiday_count = non_cal_entries.filter(status='Holiday').count() + cal_hol_cnt
         
         if total_classes > 0:
             percentage = (present_count / total_classes) * 100
@@ -1282,7 +1376,92 @@ def student_attendance(request):
 
     # Use the helper for calendar data
     calendar_data = get_attendance_calendar_data(student)
-    
+
+    # Build previous / archived semesters attendance stats
+    archive_rows = SemesterAttendanceArchive.objects.filter(
+        student=student
+    ).order_by('-semester', '-academic_year', 'subject_code')
+
+    grouped_archives = {}
+    archived_sem_keys = set()
+    for row in archive_rows:
+        key = (row.semester, row.academic_year)
+        archived_sem_keys.add(row.semester)
+        if key not in grouped_archives:
+            grouped_archives[key] = {
+                'semester': row.semester,
+                'academic_year': row.academic_year,
+                'total_classes': 0,
+                'attended_count': 0,
+                'courses': [],
+            }
+        pct = float(row.attendance_percentage)
+        grouped_archives[key]['total_classes'] += row.total_classes
+        grouped_archives[key]['attended_count'] += row.attended_count
+        grouped_archives[key]['courses'].append({
+            'subject_code': row.subject_code,
+            'subject_name': row.subject_name,
+            'subject_type': row.subject_type,
+            'course_staff_name': row.course_staff_name,
+            'total_classes': row.total_classes,
+            'present_count': row.present_count,
+            'od_count': row.od_count,
+            'attended_count': row.attended_count,
+            'absent_count': row.absent_count,
+            'attendance_percentage': round(pct, 1),
+            'status_color': 'success' if pct >= 75 else ('warning' if pct >= 65 else 'danger'),
+            'archive_source': row.get_archive_source_display(),
+        })
+
+    # Fallback to StudentGPA.subject_data for any promoted semesters missing dedicated archives
+    for gpa_rec in StudentGPA.objects.filter(student=student, semester__lt=student.current_semester).order_by('-semester'):
+        if gpa_rec.semester in archived_sem_keys or not gpa_rec.subject_data:
+            continue
+        fallback_courses = []
+        tot_cls = 0
+        att_cls = 0
+        for item in gpa_rec.subject_data:
+            pct = float(item.get('attendance_percentage', 0) or 0)
+            t_c = int(item.get('total_classes', 0) or 0)
+            a_c = int(item.get('attended_classes', 0) or 0)
+            tot_cls += t_c
+            att_cls += a_c
+            fallback_courses.append({
+                'subject_code': item.get('code', ''),
+                'subject_name': item.get('name', ''),
+                'subject_type': 'Course',
+                'course_staff_name': '',
+                'total_classes': t_c,
+                'present_count': a_c,
+                'od_count': 0,
+                'attended_count': a_c,
+                'absent_count': max(0, t_c - a_c),
+                'attendance_percentage': round(pct, 1),
+                'status_color': 'success' if pct >= 75 else ('warning' if pct >= 65 else 'danger'),
+                'archive_source': 'Semester Promotion',
+            })
+        if fallback_courses:
+            grouped_archives[(gpa_rec.semester, 'Archived')] = {
+                'semester': gpa_rec.semester,
+                'academic_year': 'Archived',
+                'total_classes': tot_cls,
+                'attended_count': att_cls,
+                'courses': fallback_courses,
+            }
+
+    previous_semesters_attendance = []
+    for key in sorted(grouped_archives.keys(), key=lambda k: (k[0], k[1]), reverse=True):
+        grp = grouped_archives[key]
+        if grp['total_classes'] > 0:
+            ov_pct = round((grp['attended_count'] / grp['total_classes']) * 100, 1)
+        elif grp['courses']:
+            ov_pct = round(sum(c['attendance_percentage'] for c in grp['courses']) / len(grp['courses']), 1)
+        else:
+            ov_pct = 0.0
+        grp['overall_percentage'] = ov_pct
+        grp['status_color'] = 'success' if ov_pct >= 75 else ('warning' if ov_pct >= 65 else 'danger')
+        previous_semesters_attendance.append(grp)
+
     context = {
         'student': student,
         'attendance_data': attendance_data, # Restored for charts
@@ -1290,11 +1469,12 @@ def student_attendance(request):
         'lab_data': lab_data,
         'overall_stats': overall_stats,
         'chart_data': {
-            'labels': chart_labels, 
+            'labels': chart_labels,
             'present': chart_present,
             'absent': chart_absent
         },
-        'calendar_data': calendar_data
+        'calendar_data': calendar_data,
+        'previous_semesters_attendance': previous_semesters_attendance,
     }
     
     return render(request, 'student_attendance.html', context)
@@ -1566,11 +1746,15 @@ def export_student_attendance_csv(request):
     writer.writerow(['Subject Code', 'Subject Name', 'Total Classes', 'Present', 'Absent', 'Percentage', 'Status'])
     
     subjects = Subject.objects.filter(semester=student.current_semester).order_by('code')
-    
+    from staffs.utils import get_calendar_holiday_dates
+    cal_holiday_dates = get_calendar_holiday_dates()
+
     for subject in subjects:
-        attendance_entries = StudentAttendance.objects.filter(student=student, subject=subject)
+        attendance_entries = StudentAttendance.objects.filter(student=student, subject=subject).exclude(status='Holiday')
+        if cal_holiday_dates:
+            attendance_entries = attendance_entries.exclude(date__in=cal_holiday_dates)
         total = attendance_entries.count()
-        present = attendance_entries.filter(status='Present').count()
+        present = attendance_entries.filter(status__in=['Present', 'OD']).count()
         absent = attendance_entries.filter(status='Absent').count()
         
         percentage = (present / total * 100) if total > 0 else 0
@@ -2298,6 +2482,82 @@ def delete_project_api(request):
     except Exception as e:
          return JsonResponse({'success': False, 'error': str(e)})
 
+
+@require_POST
+@student_login_required
+def add_nptel_api(request):
+    """Upload a student NPTEL certificate with course name, mark (0-100), and certificate file."""
+    from decimal import Decimal, InvalidOperation
+    from django.core.exceptions import ValidationError
+
+    try:
+        roll_number = request.session.get('student_roll_number')
+        student = Student.objects.get(roll_number=roll_number)
+
+        course_name = (request.POST.get('course_name') or '').strip()
+        mark_raw = (request.POST.get('mark') or '').strip()
+        certificate_file = request.FILES.get('certificate_file')
+
+        if not course_name:
+            return JsonResponse({'success': False, 'error': 'Course / Certificate name is required.'}, status=400)
+
+        try:
+            mark = Decimal(mark_raw)
+        except (InvalidOperation, TypeError):
+            return JsonResponse({'success': False, 'error': 'Enter a valid numeric score between 0 and 100.'}, status=400)
+
+        if mark < 0 or mark > 100:
+            return JsonResponse({'success': False, 'error': 'Score / Mark must be between 0 and 100.'}, status=400)
+
+        if not certificate_file:
+            return JsonResponse({'success': False, 'error': 'Certificate file (PDF or Image) is required.'}, status=400)
+
+        ext = os.path.splitext(certificate_file.name)[1].lower()
+        if ext not in {'.pdf', '.png', '.jpg', '.jpeg', '.webp'}:
+            return JsonResponse({'success': False, 'error': 'Only PDF or image files (.pdf, .png, .jpg, .jpeg, .webp) are allowed.'}, status=400)
+
+        cert = StudentNPTELCertificate(
+            student=student,
+            course_name=course_name,
+            mark=mark,
+            certificate_file=certificate_file,
+        )
+        try:
+            cert.full_clean()
+        except ValidationError as ve:
+            msg = '; '.join([m for errs in ve.message_dict.values() for m in errs]) if hasattr(ve, 'message_dict') else str(ve)
+            return JsonResponse({'success': False, 'error': msg}, status=400)
+
+        cert.save()
+        return JsonResponse({
+            'success': True,
+            'id': cert.id,
+            'course_name': cert.course_name,
+            'mark': f"{cert.mark:.2f}",
+            'file_url': cert.certificate_file.url if cert.certificate_file else '',
+        })
+    except Exception as e:
+        return JsonResponse({'success': False, 'error': str(e)}, status=500)
+
+
+@require_POST
+@student_login_required
+def delete_nptel_api(request):
+    """Delete a student's NPTEL certificate record."""
+    try:
+        data = json.loads(request.body)
+        nptel_id = data.get('nptel_id')
+
+        roll_number = request.session.get('student_roll_number')
+        student = Student.objects.get(roll_number=roll_number)
+
+        deleted_count, _ = StudentNPTELCertificate.objects.filter(id=nptel_id, student=student).delete()
+        if not deleted_count:
+            return JsonResponse({'success': False, 'error': 'Certificate not found.'}, status=404)
+        return JsonResponse({'success': True})
+    except Exception as e:
+        return JsonResponse({'success': False, 'error': str(e)}, status=500)
+
 # --- Test Notification ---
 from webpush import send_group_notification
 
@@ -2862,7 +3122,8 @@ def coordinator_log_attendance(request, club_id):
         ClubAttendance.objects.bulk_create(attendances_to_create)
         messages.success(request, f"Logged attendance for event '{event.title}' on {event.event_date}.")
 
-    return redirect('coordinator_club_console', club_id=club.id)
+    return redirect('coordinator_club_console', club_id=club.id)
+
 
 @student_login_required
 def student_club_enrollment(request):

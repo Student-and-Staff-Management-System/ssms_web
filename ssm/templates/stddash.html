@@ -547,8 +547,11 @@
                             <span style="font-size: 0.75rem; background: #f8fafc; color: #475569; padding: 4px 10px; border-radius: 6px; font-weight: 600; border: 1px solid #e2e8f0;">No Active Term</span>
                             {% endif %}
                         </div>
-                        <div style="display: flex; align-items: center; justify-content: center; padding: 15px 0;">
-                            <h2 style="margin: 0; color: #1e293b; font-size: 1.5rem; font-weight: 700;">
+                        <div style="display: flex; align-items: center; justify-content: center; gap: 12px; padding: 15px 0;">
+                            {% if sports_team_obj and sports_team_obj.logo %}
+                                <img src="{{ sports_team_obj.logo.url }}" alt="{{ sports_team_obj.name }} Logo" width="44" height="44" style="width: 44px; height: 44px; object-fit: contain; border-radius: 8px; border: 1px solid #e2e8f0; background: #ffffff; padding: 3px; flex-shrink: 0;">
+                            {% endif %}
+                            <h2 style="margin: 0; color: {% if sports_team_obj and sports_team_obj.color_hex %}{{ sports_team_obj.color_hex }}{% else %}#1e293b{% endif %}; font-size: 1.5rem; font-weight: 700;">
                                 {% if sports_allocation %}
                                     {{ sports_allocation.get_sports_team_display }}
                                 {% elif student.sports_team %}
@@ -623,9 +626,10 @@
                     <div class="chart-card" style="margin-top: 0;">
                         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
                             <h3 style="margin: 0; color: var(--primary-color); font-size: 1rem;">Projects & Skills</h3>
-                            <div style="display: flex; gap: 8px;">
+                            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
                                 <a href="{% url 'student_editprofile' %}#skills" class="btn-sm btn-outline" style="font-size: 0.8rem; padding: 2px 8px;">+ Skill</a>
                                 <a href="{% url 'student_editprofile' %}#projects" class="btn-sm btn-outline" style="font-size: 0.8rem; padding: 2px 8px;">+ Project</a>
+                                <a href="{% url 'student_editprofile' %}#nptel" class="btn-sm btn-outline" style="font-size: 0.8rem; padding: 2px 8px;">+ NPTEL</a>
                             </div>
                         </div>
 
@@ -655,6 +659,24 @@
                             </div>
                             {% empty %}
                             <p class="text-muted" style="font-size: 0.85rem; color: #94a3b8; margin: 0;">No projects added yet.</p>
+                            {% endfor %}
+                        </div>
+
+                        <!-- NPTEL Certificates Section -->
+                        <h4 style="margin: 18px 0 8px 0; font-size: 0.92rem; color: #475569;">NPTEL Certificates</h4>
+                        <div style="display: flex; flex-direction: column; gap: 10px;">
+                            {% for cert in nptel_certificates %}
+                            <div style="padding: 10px; background: #f8fafc; border-radius: 8px; border: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
+                                <div>
+                                    <strong style="color: #334155;">{{ cert.course_name }}</strong>
+                                    <div style="font-size: 0.82rem; color: #64748b; margin-top: 2px;">Score: {{ cert.mark }}%</div>
+                                </div>
+                                {% if cert.certificate_file %}
+                                <a href="{{ cert.certificate_file.url }}" target="_blank" rel="noopener noreferrer" style="font-size: 0.82rem; font-weight: 600; color: var(--primary-color, #5a7d7c); text-decoration: none;">Certificate</a>
+                                {% endif %}
+                            </div>
+                            {% empty %}
+                            <p class="text-muted" style="font-size: 0.85rem; color: #94a3b8; margin: 0;">No NPTEL certificates added yet.</p>
                             {% endfor %}
                         </div>
                     </div>

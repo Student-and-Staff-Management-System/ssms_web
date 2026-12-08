@@ -662,6 +662,34 @@
                     <strong>Reason:</strong> {{ req.reason }}
                 </div>
 
+                {% if req.coverage %}
+                <div style="margin-bottom: 16px; padding: 12px 14px; border-radius: 8px; border: 1px solid {% if req.coverage.uncovered_count > 0 %}#fcd34d{% else %}#a7f3d0{% endif %}; background: {% if req.coverage.uncovered_count > 0 %}#fffbeb{% else %}#ecfdf5{% endif %};">
+                    <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
+                        <strong style="font-size: 0.86rem; color: {% if req.coverage.uncovered_count > 0 %}#92400e{% else %}#065f46{% endif %};">
+                            {% if req.coverage.total_classes == 0 %}
+                                No scheduled classes during leave dates
+                            {% elif req.coverage.uncovered_count > 0 %}
+                                HR Swap Status: {{ req.coverage.uncovered_count }} of {{ req.coverage.total_classes }} class(es) have no HR swap yet
+                            {% else %}
+                                HR Swap Status: All {{ req.coverage.total_classes }} class(es) covered (Approved: {{ req.coverage.covered_count }}, Pending: {{ req.coverage.pending_count }})
+                            {% endif %}
+                        </strong>
+                    </div>
+                    {% if req.coverage.slots %}
+                    <div style="margin-top: 8px; display: flex; flex-direction: column; gap: 5px;">
+                        {% for slot in req.coverage.slots %}
+                        <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 6px 10px; font-size: 0.8rem;">
+                            <span><strong>{{ slot.date_display }} ({{ slot.day }})</strong> &bull; P{{ slot.period }} &bull; {{ slot.subject_code }} (Sem {{ slot.semester }})</span>
+                            <span style="font-size: 0.72rem; font-weight: 700; padding: 2px 8px; border-radius: 6px; {% if slot.status == 'uncovered' %}background: #fef3c7; color: #92400e; border: 1px solid #fcd34d;{% elif slot.status == 'swap_pending' or slot.status == 'sub_pending' %}background: #e0f2fe; color: #075985; border: 1px solid #bae6fd;{% else %}background: #dcfce7; color: #166534; border: 1px solid #86efac;{% endif %}">
+                                {{ slot.label }}
+                            </span>
+                        </div>
+                        {% endfor %}
+                    </div>
+                    {% endif %}
+                </div>
+                {% endif %}
+
                 <form action="{% url 'staffs:hod_update_leave_status' req.id %}" method="post" class="actions">
                     {% csrf_token %}
                     <input type="text" name="rejection_reason" placeholder="Reason (if rejecting)..."

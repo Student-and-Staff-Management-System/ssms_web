@@ -175,7 +175,33 @@
 
 {% block content %}
 <div class="container">
-        
+        {% if is_hod_or_admin %}
+        <section class="filter-card" style="border-left: 3px solid var(--accent-color); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px;">
+            <div>
+                <div style="font-weight: 600; color: var(--text-primary); font-size: 1rem;">
+                    <i class="ri-database-2-line" style="color: var(--accent-color);"></i> Attendance Archive Snapshot ({{ archive_count }} records saved)
+                </div>
+                <div style="font-size: 0.85rem; color: var(--text-secondary); margin-top: 2px;">
+                    Save current attendance records directly into permanent DB history before or independent of promotion.
+                </div>
+            </div>
+            <form method="POST" action="{% url 'staffs:manage_semesters' %}{% if selected_semester %}?semester={{ selected_semester }}{% endif %}" style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="archive_attendance">
+                <select name="archive_semester" class="form-select" style="padding: 8px 10px; min-width: 140px;">
+                    <option value="">All Semesters (1-8)</option>
+                    {% for i in "12345678"|make_list %}
+                    <option value="{{ i }}" {% if selected_semester == i %}selected{% endif %}>Semester {{ i }}</option>
+                    {% endfor %}
+                </select>
+                <input type="text" name="academic_year" value="{{ default_academic_year }}" class="form-select" style="width: 130px; padding: 8px 10px;" placeholder="2026-2027">
+                <button type="submit" class="filter-btn" style="background: var(--accent-color); color: #fff; border: none; padding: 9px 14px; border-radius: 6px; font-weight: 600; cursor: pointer;">
+                    <i class="ri-save-3-line"></i> Save Attendance Records
+                </button>
+                <a href="{% url 'staffs:historical_attendance' %}" class="back-btn" style="padding: 8px 12px; border-radius: 6px;">View History</a>
+            </form>
+        </section>
+        {% endif %}
 
         <section class="filter-card">
             <form method="GET" class="filter-form">

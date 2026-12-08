@@ -98,9 +98,13 @@
                 </div>
 
                 <div style="display: flex; flex-wrap: wrap; gap: 8px; border-top: 1px solid var(--border, #e2e8f0); padding-top: 12px;">
+                    {% if not is_today_holiday %}
                     <a href="{% url 'staffs:manage_attendance' subject.id %}" style="flex: 1; text-align: center; text-decoration: none; background: var(--primary, #5a7d7c); color: #fff; padding: 8px 12px; border-radius: 6px; font-size: 0.82rem; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 4px;">
                         <i class="ri-check-double-line"></i> Record Attendance
                     </a>
+                    {% else %}
+                    <span style="flex: 1; text-align: center; background: #fef2f2; color: #991b1b; padding: 8px 12px; border-radius: 6px; font-size: 0.82rem; font-weight: 600; border: 1px solid #fecaca;">Holiday</span>
+                    {% endif %}
                     <a href="{% url 'staffs:attendance_calendar' subject.id %}" style="text-decoration: none; background: var(--bg-body, #f8fafc); color: var(--text-main); border: 1px solid var(--border); padding: 8px 12px; border-radius: 6px; font-size: 0.82rem; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 4px;">
                         <i class="ri-calendar-line"></i> Calendar
                     </a>

@@ -383,4 +383,31 @@ def staff_hsc_marksheet_path(instance, filename):
     return staff_document_path(instance, filename, 'hsc_marksheet')
 
 
+def sports_team_logo_path(instance, filename):
+    """Upload path for dynamic sports team logos."""
+    import re
+    ext = os.path.splitext(filename)[1].lower() or '.png'
+    slug = re.sub(r'[^a-z0-9_]+', '_', (instance.code or 'team').lower()).strip('_')
+    ts = datetime.now().strftime('%Y%m%d_%H%M%S')
+    return f'sports_teams/{slug}_logo_{ts}{ext}'
+
+
+def staff_nptel_certificate_path(instance, filename):
+    """Upload path for staff NPTEL certificates."""
+    import re
+    ext = os.path.splitext(filename)[1].lower() or '.pdf'
+    slug = re.sub(r'[^a-z0-9_]+', '_', (instance.course_name or 'nptel').lower()).strip('_')[:30]
+    ts = datetime.now().strftime('%Y%m%d_%H%M%S')
+    return f'staff/{instance.staff.staff_id}/nptel_{slug}_{ts}{ext}'
+
+
+def student_nptel_certificate_path(instance, filename):
+    """Upload path for student NPTEL certificates."""
+    import re
+    ext = os.path.splitext(filename)[1].lower() or '.pdf'
+    slug = re.sub(r'[^a-z0-9_]+', '_', (instance.course_name or 'nptel').lower()).strip('_')[:30]
+    ts = datetime.now().strftime('%Y%m%d_%H%M%S')
+    return f'students/{instance.student.roll_number}/nptel_{slug}_{ts}{ext}'
+
+
 

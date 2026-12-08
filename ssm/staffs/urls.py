@@ -53,6 +53,8 @@ urlpatterns = [
     
     path('profile/portfolio/research_project/add/', views.portfolio_add_research_project, name='portfolio_add_research_project'),
     path('profile/portfolio/research_project/<int:pk>/edit/', views.portfolio_edit_research_project, name='portfolio_edit_research_project'),
+    path('profile/portfolio/nptel/add/', views.portfolio_add_nptel, name='portfolio_add_nptel'),
+    path('profile/portfolio/nptel/<int:pk>/edit/', views.portfolio_edit_nptel, name='portfolio_edit_nptel'),
     
     path('profile/portfolio/delete/<str:model_name>/<int:pk>/', views.portfolio_delete_entry, name='portfolio_delete_entry'),
 
@@ -99,6 +101,7 @@ urlpatterns = [
 
     # Staff Leave System (Staff -> HOD)
     path('my-leave/apply/', views.staff_apply_leave, name='staff_apply_leave'),
+    path('my-leave/check-coverage/', views.check_leave_coverage, name='check_leave_coverage'),
     path('my-leave/history/', views.staff_leave_history, name='staff_leave_history'),
     path('hod/leave-requests/', views.hod_leave_dashboard, name='hod_leave_dashboard'),
     path('hod/leave-update/<int:request_id>/', views.hod_update_leave_status, name='hod_update_leave_status'),
@@ -161,6 +164,8 @@ urlpatterns = [
     path('attendance-deficit/', views.attendance_deficit_list, name='attendance_deficit_list'),
     path('attendance-deficit/send/', views.send_deficit_email, name='send_deficit_email'),
     path('class-attendance-report/', views.class_attendance_report, name='class_attendance_report'),
+    path('historical-attendance/', views.historical_attendance, name='historical_attendance'),
+    path('historical-attendance/save/', views.hod_save_attendance_records, name='hod_save_attendance_records'),
     
     # Department Tasks & Roles Management
     path('department-tasks/', views.manage_department_tasks, name='manage_department_tasks'),

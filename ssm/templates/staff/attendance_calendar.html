@@ -519,7 +519,9 @@
 
             <div class="att-header-actions">
                 <a href="{% url 'staffs:overall_attendance_calendar' %}" class="btn-action btn-report">Overall Calendar 🌐</a>
+                {% if not is_today_holiday %}
                 <a href="{% url 'staffs:manage_attendance' subject.id %}" class="btn-action btn-mark">Mark Attendance 📝</a>
+                {% endif %}
                 <a href="{% url 'staffs:attendance_report' subject.id %}" class="btn-action btn-report">View Report 📊</a>
                 <a href="{% url 'staffs:staff_dashboard' %}" class="btn-action btn-dashboard">Dashboard ↩</a>
             </div>
@@ -547,10 +549,14 @@
                 {% for week in calendar_rows %}
                 {% for day in week %}
                 <div class="day-box {% if not day.is_current_month %}other-month{% endif %} {% if day.is_today %}today{% endif %} {% if day.is_selected %}selected{% endif %} {% if day.is_holiday %}holiday{% endif %}"
-                     onclick="if(!event.target.closest('.period-chip')) window.location.href='{{ day.url }}';">
+                     {% if day.url and not day.is_holiday %}onclick="if(!event.target.closest('.period-chip')) window.location.href='{{ day.url }}';"{% endif %}>
                     
                     <div class="day-top-row">
+                        {% if day.url and not day.is_holiday %}
                         <a href="{{ day.url }}" class="day-number" title="Go to {{ day.date|date:'M d, Y' }}">{{ day.day_num }}</a>
+                        {% else %}
+                        <span class="day-number">{{ day.day_num }}</span>
+                        {% endif %}
                         {% if day.is_today %}
                         <span class="today-badge">TODAY</span>
                         {% elif day.is_holiday %}

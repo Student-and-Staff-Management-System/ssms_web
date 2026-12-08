@@ -421,11 +421,22 @@
   <div style="background: white; border: 1px solid #e2e8f0; border-radius: 16px; padding: 20px 24px; margin-bottom: 20px; box-shadow: 0 4px 12px rgba(0,0,0,0.03);">
     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; margin-bottom: 16px;">
       <div>
-        <div style="display: flex; align-items: center; gap: 10px;">
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
           <h1 style="font-size: 1.4rem; font-weight: 800; color: #0f172a; margin: 0;">📅 Timetable Manager</h1>
           <span class="badge-status {% if semester_is_published %}published{% else %}draft{% endif %}" style="font-size: 0.75rem; padding: 3px 10px;">
-            {% if semester_is_published %}✓ Published{% else %}⏳ Draft{% endif %}
+            {% if semester_is_published %}✓ Published{% elif semester_is_expired %}⏰ Expired (Unpublished){% else %}⏳ Draft{% endif %}
           </span>
+          {% if semester_is_expired and not semester_is_published %}
+  <div style="background: #fffbeb; border: 1px solid #fcd34d; color: #92400e; border-radius: 12px; padding: 12px 18px; margin-bottom: 18px; font-size: 0.86rem; font-weight: 600;">
+    ⏰ <strong>Effective To Date ({{ stored_to_date|date:"d-M-Y" }}) has passed.</strong> This timetable has been automatically unpublished and hidden across all Staff and Student portals. To make it live again, update the Effective Dates to a current/future date and click <strong>Publish Sem {{ selected_semester }}</strong>.
+  </div>
+  {% endif %}
+
+  {% if not semester_is_enabled %}
+          <span class="badge-status" style="font-size: 0.75rem; padding: 3px 10px; background: #fee2e2; color: #b91c1c; border: 1px solid #fca5a5;">
+            ⛔ Semester Disabled
+          </span>
+          {% endif %}
         </div>
         <p style="font-size: 0.84rem; color: #64748b; margin: 4px 0 0 0;">
           Academic Year <strong>{{ selected_academic_year }}</strong> &bull; Semester <strong>{{ selected_semester }}</strong>
@@ -433,6 +444,13 @@
       </div>
 
       <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+        <form method="POST" action="{% url 'staffs:hod_published_timetables' %}?academic_year={{ selected_academic_year }}&semester={{ selected_semester }}&batch={{ selected_batch }}&tab={{ active_tab }}" style="display: inline;">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="toggle_semester_status">
+          <button type="submit" class="action-btn" style="background: {% if semester_is_enabled %}#475569{% else %}#16a34a{% endif %}; color: white; border-radius: 8px; font-size: 0.82rem; padding: 8px 16px;" title="{% if semester_is_enabled %}Hide this semester's timetable from all staff & students{% else %}Re-enable this semester's timetable visibility{% endif %}">
+            {% if semester_is_enabled %}⛔ Disable Sem {{ selected_semester }}{% else %}✅ Enable Sem {{ selected_semester }}{% endif %}
+          </button>
+        </form>
         <a href="{% url 'staffs:toggle_publish_timetable' selected_semester %}?academic_year={{ selected_academic_year }}" class="action-btn {% if semester_is_published %}action-btn-outline{% else %}action-btn-primary{% endif %}" style="background: {% if semester_is_published %}#ef4444{% else %}#059669{% endif %}; color: white; border-radius: 8px; font-size: 0.82rem; padding: 8px 16px; text-decoration: none;">
           {% if semester_is_published %}🔒 Unpublish Sem {{ selected_semester }}{% else %}🚀 Publish Sem {{ selected_semester }}{% endif %}
         </a>
@@ -447,13 +465,36 @@
       <span style="font-size: 0.78rem; font-weight: 700; color: #64748b; text-transform: uppercase; white-space: nowrap; margin-right: 4px;">Semester:</span>
       {% for sem_item in semesters_summary %}
       <a href="?academic_year={{ selected_academic_year }}&semester={{ sem_item.semester }}&batch={{ selected_batch }}&tab={{ active_tab }}"
-         style="padding: 6px 14px; border-radius: 20px; font-size: 0.82rem; font-weight: 700; text-decoration: none; transition: all 0.2s; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; {% if sem_item.is_selected %}background: #0f172a; color: white; box-shadow: 0 4px 10px rgba(15,23,42,0.25);{% else %}background: #f8fafc; color: #475569; border: 1px solid #e2e8f0;{% endif %}">
+         style="padding: 6px 14px; border-radius: 20px; font-size: 0.82rem; font-weight: 700; text-decoration: none; transition: all 0.2s; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; {% if sem_item.is_selected %}background: #0f172a; color: white; box-shadow: 0 4px 10px rgba(15,23,42,0.25);{% elif not sem_item.is_enabled %}background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; opacity: 0.85;{% else %}background: #f8fafc; color: #475569; border: 1px solid #e2e8f0;{% endif %}">
         Sem {{ sem_item.semester }}
-        {% if sem_item.is_published %}<span style="width: 6px; height: 6px; border-radius: 50%; background: #22c55e;"></span>{% endif %}
+        {% if not sem_item.is_enabled %}
+          <span style="font-size: 0.65rem; background: #fee2e2; color: #b91c1c; padding: 1px 6px; border-radius: 8px; font-weight: 800;">OFF</span>
+        {% elif sem_item.is_published %}
+          <span style="width: 6px; height: 6px; border-radius: 50%; background: #22c55e;"></span>
+        {% endif %}
       </a>
       {% endfor %}
     </div>
   </div>
+
+  {% if semester_is_expired and not semester_is_published %}
+  <div style="background: #fffbeb; border: 1px solid #fcd34d; color: #92400e; border-radius: 12px; padding: 12px 18px; margin-bottom: 18px; font-size: 0.86rem; font-weight: 600;">
+    ⏰ <strong>Effective To Date ({{ stored_to_date|date:"d-M-Y" }}) has passed.</strong> This timetable has been automatically unpublished and hidden across all Staff and Student portals. To make it live again, update the Effective Dates to a current/future date and click <strong>Publish Sem {{ selected_semester }}</strong>.
+  </div>
+  {% endif %}
+
+  {% if not semester_is_enabled %}
+  <div style="background: #fef2f2; border: 1px solid #fca5a5; color: #991b1b; border-radius: 12px; padding: 12px 18px; margin-bottom: 18px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 0.86rem; font-weight: 600;">
+    <div>
+      ⛔ <strong>Semester {{ selected_semester }} is currently disabled.</strong> Its timetable is hidden across all Staff and Student portals (Today's Schedule, My Timetable, Class Timetable, Attendance, Substitutions, Swaps & Live Visualiser).
+    </div>
+    <form method="POST" action="{% url 'staffs:hod_published_timetables' %}?academic_year={{ selected_academic_year }}&semester={{ selected_semester }}&batch={{ selected_batch }}&tab={{ active_tab }}" style="display: inline;">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="toggle_semester_status">
+      <button type="submit" style="background: #16a34a; color: white; border: none; padding: 6px 14px; border-radius: 8px; font-weight: 700; font-size: 0.8rem; cursor: pointer;">✅ Re-enable Sem {{ selected_semester }}</button>
+    </form>
+  </div>
+  {% endif %}
 
   <!-- Sleek Tab Navigation Bar (4 Tabs Only) -->
   <div style="display: flex; gap: 8px; margin-bottom: 20px; border-bottom: 2px solid #e2e8f0; padding-bottom: 4px; flex-wrap: wrap;">
@@ -524,7 +565,7 @@
     </div>
 
     <!-- Inline Effect Dates Form -->
-    <form method="POST" action="{% url 'staffs:hod_published_timetables' %}?academic_year={{ selected_academic_year }}&semester={{ selected_semester }}&batch={{ selected_batch }}" style="display: flex; align-items: center; gap: 6px; font-size: 0.78rem;">
+    <form method="POST" action="{% url 'staffs:hod_published_timetables' %}?academic_year={{ selected_academic_year }}&semester={{ selected_semester }}&batch={{ selected_batch }}&tab={{ active_tab }}" style="display: flex; align-items: center; gap: 6px; font-size: 0.78rem;">
       {% csrf_token %}
       <input type="hidden" name="action" value="set_effect_dates">
       <span style="font-weight: 700; color: #475569;">Effective:</span>
@@ -1981,8 +2022,10 @@
         alertBox.textContent = '';
 
         const val = sel.value;
-        if (val && SUBJECT_MAP[val] && SUBJECT_MAP[val].staff_id) {
-          const staffId = SUBJECT_MAP[val].staff_id;
+        const activeBatchMode = "{{ selected_batch|default:'All' }}";
+        const subjInfo = val ? SUBJECT_MAP[val] : null;
+        const staffId = subjInfo ? ((activeBatchMode === 'B' && subjInfo.staff_b_id) ? subjInfo.staff_b_id : subjInfo.staff_id) : null;
+        if (staffId) {
           const key = `${day}_${p}_${staffId}`;
           const existing = FACULTY_OCCUPANCY[key];
 
@@ -2155,6 +2198,34 @@
     const modal = document.getElementById('modal-version-snapshot');
     if (modal) modal.style.display = 'none';
   }
+  function submitVersionSnapshotForm(event) {
+    const mainForm = document.getElementById('tt-main-form');
+    if (mainForm) {
+      event.preventDefault();
+      const modalForm = event.target;
+      const labelInput = modalForm.querySelector('input[name="version_label"]');
+      let snapField = mainForm.querySelector('input[name="create_snapshot"]');
+      if (!snapField) {
+        snapField = document.createElement('input');
+        snapField.type = 'hidden';
+        snapField.name = 'create_snapshot';
+        mainForm.appendChild(snapField);
+      }
+      snapField.value = 'true';
+
+      let labelField = mainForm.querySelector('input[name="version_label"]');
+      if (!labelField) {
+        labelField = document.createElement('input');
+        labelField.type = 'hidden';
+        labelField.name = 'version_label';
+        mainForm.appendChild(labelField);
+      }
+      labelField.value = labelInput ? labelInput.value : '';
+      mainForm.submit();
+      return false;
+    }
+    return true;
+  }
 </script>
 
 <!-- SIMPLE SAVE NEW VERSION MODAL -->
@@ -2168,7 +2239,7 @@
       </div>
     </div>
     
-    <form method="POST" action="{% url 'staffs:hod_published_timetables' %}?academic_year={{ selected_academic_year }}&semester={{ selected_semester }}&tab=history">
+    <form method="POST" action="{% url 'staffs:hod_published_timetables' %}?academic_year={{ selected_academic_year }}&semester={{ selected_semester }}&tab=history" onsubmit="return submitVersionSnapshotForm(event);">
       {% csrf_token %}
       <input type="hidden" name="action" value="create_version_snapshot">
       

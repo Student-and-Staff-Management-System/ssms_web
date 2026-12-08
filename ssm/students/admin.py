@@ -2,7 +2,7 @@ from django.contrib import admin
 from .models import (
     Student, PersonalInfo, AcademicHistory, DiplomaDetails, UGDetails, PGDetails,
     PhDDetails, ScholarshipInfo, StudentDocuments, BankDetails, OtherDetails,
-    StudentSkill, StudentProject
+    StudentSkill, StudentProject, SemesterAttendanceArchive
 )
 
 class PersonalInfoInline(admin.StackedInline):
@@ -253,3 +253,14 @@ class StudentGeneratorAdmin(admin.ModelAdmin):
         
         # Initial GET request
         return render(request, 'staff/generate_student.html', {'is_admin': True})
+
+
+@admin.register(SemesterAttendanceArchive)
+class SemesterAttendanceArchiveAdmin(admin.ModelAdmin):
+    list_display = (
+        'student_roll_number', 'student_name', 'semester', 'academic_year',
+        'subject_code', 'attended_count', 'total_classes', 'attendance_percentage',
+        'archive_source', 'archived_at'
+    )
+    list_filter = ('semester', 'academic_year', 'archive_source', 'subject_type')
+    search_fields = ('student_roll_number', 'student_name', 'subject_code', 'subject_name')

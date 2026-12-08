@@ -280,6 +280,18 @@
   </form>
 
   <div class="tt-container">
+    {% if semester_disabled %}
+    <div style="padding: 40px 24px; text-align: center; background: #fef2f2; border: 1px solid #fecaca; border-radius: 10px; color: #991b1b;">
+      <div style="font-size: 1.8rem; margin-bottom: 8px;">⛔</div>
+      <h3 style="margin: 0 0 6px 0; font-size: 1.05rem;">Semester {{ selected_semester }} Timetable Disabled</h3>
+      <p style="margin: 0; font-size: 0.88rem; color: #7f1d1d;">This semester is currently disabled and its timetable is hidden.</p>
+    </div>
+    {% elif not has_entries %}
+    <div style="padding: 40px 24px; text-align: center; color: var(--gray-600);">
+      <h3 style="margin: 0 0 6px 0; font-size: 1.05rem;">No Active Published Timetable</h3>
+      <p style="margin: 0; font-size: 0.88rem;">No published, active-date timetable is available for Academic Year {{ selected_academic_year }}, Semester {{ selected_semester }}.</p>
+    </div>
+    {% else %}
     <div class="tt-grid-wrapper">
       
       <div class="tt-header-row">
@@ -610,6 +622,7 @@
       {% endfor %}
 
     </div>
+    {% endif %}
   </div>
 
   <div class="legend">

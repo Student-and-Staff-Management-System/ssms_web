@@ -236,6 +236,48 @@
     .badge-pending { background: #fef3c7; color: #b45309; }
     .badge-approved { background: #dcfce7; color: #15803d; }
     .badge-rejected { background: #fee2e2; color: #b91c1c; }
+    .badge-cancelled { background: #f1f5f9; color: #475569; }
+
+    .date-badge.perm-badge {
+        background: rgba(90, 125, 124, 0.14);
+        color: var(--primary-dark, #405e5c);
+        border: 1px solid rgba(90, 125, 124, 0.35);
+        border-radius: 6px;
+    }
+
+    .perm-warning-strip {
+        background: rgba(90, 125, 124, 0.08);
+        border: 1px solid rgba(90, 125, 124, 0.28);
+        border-radius: 6px;
+        padding: 10px 14px;
+        margin-bottom: 14px;
+        font-size: 0.82rem;
+        color: var(--text-main, #1e293b);
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+    }
+
+    body.dark-theme .perm-warning-strip {
+        background: rgba(111, 146, 144, 0.14);
+        border-color: rgba(111, 146, 144, 0.35);
+        color: #e2e8f0;
+    }
+
+    .swap-alert {
+        padding: 11px 16px;
+        border-radius: 8px;
+        font-size: 0.86rem;
+        font-weight: 500;
+        margin-bottom: 16px;
+        border: 1px solid;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+    .swap-alert-success { background: #ecfdf5; color: #065f46; border-color: #a7f3d0; }
+    .swap-alert-error { background: #fef2f2; color: #991b1b; border-color: #fecaca; }
+    .swap-alert-info { background: #eff6ff; color: #1e40af; border-color: #bfdbfe; }
 
     table {
         width: 100%;
@@ -285,6 +327,15 @@
 {% block content %}
 <div class="swap-container">
 
+    {% if messages %}
+        {% for message in messages %}
+        <div class="swap-alert {% if message.tags == 'error' %}swap-alert-error{% elif message.tags == 'success' %}swap-alert-success{% else %}swap-alert-info{% endif %}">
+            <i class="{% if message.tags == 'error' %}ri-error-warning-line{% elif message.tags == 'success' %}ri-checkbox-circle-line{% else %}ri-information-line{% endif %}"></i>
+            <span>{{ message }}</span>
+        </div>
+        {% endfor %}
+    {% endif %}
+
     <!-- Header Banner -->
     <div class="swap-header">
         <div>
@@ -294,7 +345,7 @@
                 <span class="swap-notif-badge">{{ pending_hour_swaps_count }}</span>
                 {% endif %}
             </h1>
-            <p style="font-size: 0.88rem; opacity: 0.92; margin-top: 4px;">Review and manage period swap proposals from department colleagues</p>
+            <p style="font-size: 0.88rem; opacity: 0.92; margin-top: 4px;">Review and manage temporary &amp; permanent timetable swap proposals from department colleagues</p>
         </div>
         <div>
             <a href="{% url 'staffs:manage_hour_swaps' %}" class="btn-header-action">
@@ -312,12 +363,46 @@
                     <i class="ri-user-shared-line" style="color: var(--primary, #5a7d7c);"></i>
                     {{ req.requester.salutation }} {{ req.requester.name }}
                 </div>
+                {% if req.swap_type == 'permanent' %}
+                <span class="date-badge perm-badge">
+                    <i class="ri-repeat-2-line"></i> Permanent Timetable Swap • Sem {{ req.semester }}
+                </span>
+                {% else %}
                 <span class="date-badge">
                     <i class="ri-swap-box-line"></i> Cross-Date Mutual Swap
                 </span>
+                {% endif %}
             </div>
 
-            <!-- Swap Proposal Cards -->
+            {% if req.swap_type == 'permanent' %}
+            <div class="perm-warning-strip">
+                <i class="ri-information-line" style="color: var(--primary, #5a7d7c); font-size: 1rem; margin-top: 1px;"></i>
+                <div>
+                    Accepting this proposal will <strong>permanently update Semester {{ req.semester }} ({{ req.academic_year }})</strong> across the Master Timetable, Staff Timetables, Student Timetable, and Today's Schedule, and notify the Timetable Incharge.
+                </div>
+            </div>
+
+            <div class="swap-proposal-grid">
+                <div>
+                    <div class="proposal-box-title">Your New Weekly Slot</div>
+                    <div class="proposal-period">Every {{ req.requester_day }} • P{{ req.requester_period }}</div>
+                    <div class="proposal-date"><i class="ri-repeat-2-line"></i> Moving from {{ req.target_day }} P{{ req.target_period }}</div>
+                    <div class="proposal-subject">You teach: {{ req.target_subject.code }} • {{ req.target_subject.name }}</div>
+                </div>
+
+                <div class="swap-exchange-icon">
+                    <i class="ri-arrow-left-right-line"></i>
+                </div>
+
+                <div>
+                    <div class="proposal-box-title">{{ req.requester.name }}'s New Weekly Slot</div>
+                    <div class="proposal-period">Every {{ req.target_day }} • P{{ req.target_period }}</div>
+                    <div class="proposal-date"><i class="ri-repeat-2-line"></i> Moving from {{ req.requester_day }} P{{ req.requester_period }}</div>
+                    <div class="proposal-subject">{{ req.requester.name }} teaches: {{ req.requester_subject.code }} • {{ req.requester_subject.name }}</div>
+                </div>
+            </div>
+            {% else %}
+            <!-- Swap Proposal Cards (Temporary) -->
             <div class="swap-proposal-grid">
                 <div>
                     <div class="proposal-box-title">{{ req.requester.name }} Takes Your Class</div>
@@ -337,6 +422,7 @@
                     <div class="proposal-subject">{{ req.requester_subject.code }} • {{ req.requester_subject.name }}</div>
                 </div>
             </div>
+            {% endif %}
 
             {% if req.reason %}
             <div style="font-size: 0.86rem; color: var(--text-muted); margin-bottom: 16px; font-style: italic; background: var(--bg-body); padding: 8px 14px; border-radius: 8px; border: 1px solid var(--border);">
@@ -346,12 +432,12 @@
 
             <!-- Action Buttons -->
             <div class="action-row">
-                <form method="POST" style="display: inline;">
+                <form method="POST" style="display: inline;" {% if req.swap_type == 'permanent' %}onsubmit="return confirm('Accept permanent timetable swap for Semester {{ req.semester }}? This will permanently update the weekly timetable and notify the Timetable Incharge.');"{% endif %}>
                     {% csrf_token %}
                     <input type="hidden" name="action" value="accept">
                     <input type="hidden" name="swap_id" value="{{ req.id }}">
                     <button type="submit" class="btn-accept">
-                        <i class="ri-check-line"></i> Accept Swap
+                        <i class="ri-check-line"></i> {% if req.swap_type == 'permanent' %}Accept &amp; Update Timetable Permanently{% else %}Accept Swap{% endif %}
                     </button>
                 </form>
 
@@ -389,16 +475,17 @@
     <!-- Swap History Table -->
     <div class="history-card">
         <h3 style="font-size: 1.05rem; font-weight: 700; color: var(--text-main); margin-bottom: 14px; display: flex; align-items: center; gap: 8px;">
-            <i class="ri-history-line" style="color: var(--primary);"></i> Swapping History & Past Actions
+            <i class="ri-history-line" style="color: var(--primary);"></i> Swapping History &amp; Past Actions
         </h3>
 
         <div style="overflow-x: auto;">
             <table>
                 <thead>
                     <tr>
-                        <th>Offered Class Date & Period</th>
+                        <th>Type</th>
+                        <th>Offered Slot</th>
                         <th>Swap Partner</th>
-                        <th>Taken Class Date & Period</th>
+                        <th>Taken Slot</th>
                         <th>Status</th>
                         <th>Updated At</th>
                     </tr>
@@ -406,7 +493,20 @@
                 <tbody>
                     {% for h in history %}
                     <tr>
-                        <td><strong>{{ h.requester_date|date:"d-M-Y" }}</strong> • P{{ h.requester_period }} ({{ h.requester_subject.code }})</td>
+                        <td>
+                            {% if h.swap_type == 'permanent' %}
+                                <span class="date-badge perm-badge" style="font-size: 0.72rem; padding: 2px 8px;">Permanent</span>
+                            {% else %}
+                                <span style="font-size: 0.72rem; padding: 2px 8px; border-radius: 6px; background: var(--bg-body); border: 1px solid var(--border); font-weight: 600;">Temporary</span>
+                            {% endif %}
+                        </td>
+                        <td>
+                            {% if h.swap_type == 'permanent' %}
+                                <strong>{{ h.requester_day }}</strong> • P{{ h.requester_period }} ({{ h.requester_subject.code }}, Sem {{ h.semester }})
+                            {% else %}
+                                <strong>{{ h.requester_date|date:"d-M-Y" }}</strong> • P{{ h.requester_period }} ({{ h.requester_subject.code }})
+                            {% endif %}
+                        </td>
                         <td>
                             {% if h.requester == staff %}
                                 To: {{ h.target_staff.name }}
@@ -414,7 +514,13 @@
                                 From: {{ h.requester.name }}
                             {% endif %}
                         </td>
-                        <td><strong>{{ h.target_date|date:"d-M-Y" }}</strong> • P{{ h.target_period }} ({{ h.target_subject.code }})</td>
+                        <td>
+                            {% if h.swap_type == 'permanent' %}
+                                <strong>{{ h.target_day }}</strong> • P{{ h.target_period }} ({{ h.target_subject.code }}, Sem {{ h.semester }})
+                            {% else %}
+                                <strong>{{ h.target_date|date:"d-M-Y" }}</strong> • P{{ h.target_period }} ({{ h.target_subject.code }})
+                            {% endif %}
+                        </td>
                         <td>
                             <span class="badge-status badge-{{ h.status|lower }}">{{ h.status }}</span>
                             {% if h.status == 'Rejected' and h.rejection_reason %}
@@ -425,7 +531,7 @@
                     </tr>
                     {% empty %}
                     <tr>
-                        <td colspan="5" style="text-align: center; color: var(--text-muted); padding: 20px;">No historical hour swap records.</td>
+                        <td colspan="6" style="text-align: center; color: var(--text-muted); padding: 20px;">No historical hour swap records.</td>
                     </tr>
                     {% endfor %}
                 </tbody>

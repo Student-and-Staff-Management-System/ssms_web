@@ -11,7 +11,8 @@ from ssm.upload_paths import (
     scholar_admission_doc_path, scholar_zeroth_review_exam1_path,
     scholar_zeroth_review_exam2_path, scholar_rcw_document_path,
     tuition_fee_challan_path, hostel_fee_challan_path,
-    ug_marksheet_path, pg_marksheet_path
+    ug_marksheet_path, pg_marksheet_path, sports_team_logo_path,
+    student_nptel_certificate_path
 )
 
 
@@ -115,6 +116,63 @@ SPORTS_TEAM_CHOICES = [
     ('Team D', 'Team D (Yellow Eagles)'),
 ]
 
+
+class SportsTeam(models.Model):
+    DEFAULT_TEAMS = [
+        ('Team A', 'Team A (Red Dragons)', '#dc2626', 1),
+        ('Team B', 'Team B (Blue Falcons)', '#0284c7', 2),
+        ('Team C', 'Team C (Green Titans)', '#16a34a', 3),
+        ('Team D', 'Team D (Yellow Eagles)', '#ca8a04', 4),
+    ]
+
+    code = models.CharField(
+        max_length=50,
+        unique=True,
+        help_text="Internal team key matching allocations (e.g. 'Team A')"
+    )
+    name = models.CharField(
+        max_length=100,
+        help_text="Display team name shown across portals and exports"
+    )
+    logo = models.ImageField(
+        upload_to=sports_team_logo_path,
+        blank=True,
+        null=True,
+        validators=[validate_file_size]
+    )
+    color_hex = models.CharField(max_length=20, default='#5a7d7c')
+    display_order = models.PositiveIntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['display_order', 'id']
+
+    def __str__(self):
+        return self.name
+
+    @classmethod
+    def ensure_defaults(cls):
+        """Seeds the 4 default teams when no SportsTeam records exist yet."""
+        if not cls.objects.exists():
+            for code, name, color_hex, order in cls.DEFAULT_TEAMS:
+                cls.objects.get_or_create(
+                    code=code,
+                    defaults={
+                        'name': name,
+                        'color_hex': color_hex,
+                        'display_order': order,
+                        'is_active': True,
+                    }
+                )
+
+    @classmethod
+    def get_team_map(cls):
+        cls.ensure_defaults()
+        return {t.code: t for t in cls.objects.all()}
+
+
 class Student(models.Model):
     roll_number = models.CharField(max_length=20, primary_key=True)
     register_number = models.CharField(max_length=20, blank=True, null=True)
@@ -136,10 +194,9 @@ class Student(models.Model):
     # Note: sports_team field is kept temporarily for migration, but will be replaced by SportsTeamAllocation
     sports_team = models.CharField(
         max_length=50,
-        choices=SPORTS_TEAM_CHOICES,
         blank=True,
         null=True,
-        help_text="Assigned Sports Team for extracurricular activities"
+        help_text="Assigned Sports Team code for extracurricular activities"
     )
 
     # Security Questions (Added to fix DB sync issue)
@@ -161,6 +218,17 @@ class Student(models.Model):
         """Checks if the raw password matches the hashed one."""
         return check_password(raw_password, self.password)
 
+    def get_sports_team_obj(self):
+        if not self.sports_team:
+            return None
+        return SportsTeam.objects.filter(code=self.sports_team).first()
+
+    def get_sports_team_display(self):
+        team = self.get_sports_team_obj()
+        if team:
+            return team.name
+        return dict(SPORTS_TEAM_CHOICES).get(self.sports_team, self.sports_team or '')
+
     @property
     def registration_scholarships(self):
         """Returns list of scholarship names checked by the student during registration."""
@@ -177,13 +245,24 @@ class Student(models.Model):
 class SportsTeamAllocation(models.Model):
     student = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='sports_team_allocations')
     academic_year = models.CharField(max_length=20, default='2025-2026')
-    sports_team = models.CharField(max_length=50, choices=SPORTS_TEAM_CHOICES)
+    sports_team = models.CharField(max_length=50)
     
     class Meta:
         unique_together = ('student', 'academic_year')
         
     def __str__(self):
-        return f"{self.student.student_name} - {self.sports_team} ({self.academic_year})"
+        return f"{self.student.student_name} - {self.get_sports_team_display()} ({self.academic_year})"
+
+    def get_team_obj(self):
+        if not self.sports_team:
+            return None
+        return SportsTeam.objects.filter(code=self.sports_team).first()
+
+    def get_sports_team_display(self):
+        team = self.get_team_obj()
+        if team:
+            return team.name
+        return dict(SPORTS_TEAM_CHOICES).get(self.sports_team, self.sports_team or '')
 
     @property
     def phd_overall_percent(self):
@@ -574,6 +653,30 @@ class StudentProject(models.Model):
 
     def __str__(self):
         return self.title
+
+
+class StudentNPTELCertificate(models.Model):
+    """NPTEL course certificate earned by a student."""
+    student = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='nptel_certificates')
+    course_name = models.CharField(max_length=255, verbose_name="Course / Certificate Name")
+    mark = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        validators=[MinValueValidator(0), MaxValueValidator(100)],
+        verbose_name="Score / Mark (%)"
+    )
+    certificate_file = models.FileField(
+        upload_to=student_nptel_certificate_path,
+        validators=[validate_file_size],
+        verbose_name="Certificate File (PDF / Image)"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+
+    def __str__(self):
+        return f"{self.student.student_name} - {self.course_name} ({self.mark}%)"
 
 class LeaveRequest(models.Model):
     LEAVE_TYPES = [
@@ -1254,4 +1357,85 @@ class ClubTimetable(models.Model):
 
     def __str__(self):
         return f"{self.club.name} - {self.day_of_week}"
+
+
+class SemesterAttendanceArchive(models.Model):
+    """
+    Permanent database snapshot of a student's course attendance for a specific
+    semester and academic year. Captured automatically during semester promotion
+    and manually via HOD attendance record save.
+    """
+    ARCHIVE_SOURCE_CHOICES = [
+        ('PROMOTION', 'Semester Promotion'),
+        ('MANUAL_HOD', 'Manual HOD Save'),
+        ('SYSTEM', 'System Sync'),
+    ]
+
+    student = models.ForeignKey(
+        Student, on_delete=models.CASCADE, related_name='attendance_archives'
+    )
+    student_roll_number = models.CharField(max_length=50, db_index=True)
+    student_name = models.CharField(max_length=255)
+    student_lab_batch = models.CharField(max_length=10, blank=True, default='A')
+
+    subject = models.ForeignKey(
+        'staffs.Subject', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='attendance_archives'
+    )
+    subject_code = models.CharField(max_length=50, db_index=True)
+    subject_name = models.CharField(max_length=255)
+    subject_type = models.CharField(max_length=20, default='Theory')
+
+    semester = models.PositiveIntegerField(
+        validators=[MinValueValidator(1), MaxValueValidator(8)], db_index=True
+    )
+    academic_year = models.CharField(max_length=20, default='2026-2027', db_index=True)
+
+    # Instructor snapshots for historical lookup even after staff/subject reassignment
+    course_staff = models.ForeignKey(
+        'staffs.Staff', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='archived_course_attendance'
+    )
+    course_staff_name = models.CharField(max_length=255, blank=True, default='')
+    primary_staff = models.ForeignKey(
+        'staffs.Staff', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='archived_primary_course_attendance'
+    )
+    class_incharge = models.ForeignKey(
+        'staffs.Staff', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='archived_class_attendance'
+    )
+    class_incharge_name = models.CharField(max_length=255, blank=True, default='')
+
+    total_classes = models.PositiveIntegerField(default=0)
+    present_count = models.PositiveIntegerField(default=0)
+    od_count = models.PositiveIntegerField(default=0)
+    attended_count = models.PositiveIntegerField(default=0)
+    absent_count = models.PositiveIntegerField(default=0)
+    holiday_count = models.PositiveIntegerField(default=0)
+    attendance_percentage = models.FloatField(default=0.0)
+
+    date_from = models.DateField(null=True, blank=True)
+    date_to = models.DateField(null=True, blank=True)
+    session_logs = models.JSONField(default=list, blank=True)
+
+    archived_by = models.ForeignKey(
+        'staffs.Staff', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='archived_attendance_snapshots'
+    )
+    archive_source = models.CharField(
+        max_length=20, choices=ARCHIVE_SOURCE_CHOICES, default='PROMOTION'
+    )
+    archived_at = models.DateTimeField(auto_now=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ('student', 'subject_code', 'semester', 'academic_year')
+        ordering = ['-academic_year', '-semester', 'subject_code', 'student_roll_number']
+
+    def __str__(self):
+        return (
+            f"{self.student_roll_number} - Sem {self.semester} "
+            f"({self.academic_year}) - {self.subject_code}: {self.attendance_percentage}%"
+        )
 

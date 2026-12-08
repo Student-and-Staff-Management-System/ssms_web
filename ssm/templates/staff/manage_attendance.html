@@ -939,7 +939,7 @@
             </div>
 
             <div class="att-header-actions">
-                <a href="{% url 'staffs:academic_calendar_console' %}" class="btn-action btn-calendar" title="Holiday & Day Order Manager"><i class="ri-umbrella-line"></i> Holiday & Day Orders</a>
+                <a href="{% url 'staffs:academic_calendar_console' %}" class="btn-action btn-calendar" title="Academic Calendar"><i class="ri-calendar-2-line"></i> Academic Calendar</a>
                 <a href="{% url 'staffs:attendance_calendar' subject.id %}" class="btn-action btn-calendar"><i class="ri-calendar-line"></i> Calendar</a>
                 <a href="{% url 'staffs:overall_attendance_calendar' %}" class="btn-action btn-report"><i class="ri-global-line"></i> Overall Calendar</a>
                 <a href="{% url 'staffs:attendance_report' subject.id %}" class="btn-action btn-report"><i class="ri-bar-chart-fill"></i> View Report</a>
@@ -954,8 +954,9 @@
         {% endif %}
 
         {% if is_calendar_holiday %}
-        <div class="messages" style="background: #fef2f2; color: #991b1b; border: 1.5px solid #fecaca; padding: 12px 16px; border-radius: 10px; font-weight: 600; margin-bottom: 12px; display: flex; align-items: center; gap: 8px;">
-            <span><i class="ri-umbrella-line"></i> <strong>Holiday Override:</strong> Today ({{ current_date }}) is configured as a <strong>Holiday ({% if calendar_override %}{{ calendar_override.title }}{% else %}Institute Leave{% endif %})</strong>. Sessions marked as Holiday are excluded from attendance calculations.</span>
+        <div class="messages" style="background: #fef2f2; color: #991b1b; border: 1.5px solid #fecaca; padding: 14px 18px; border-radius: 10px; font-weight: 600; margin-bottom: 12px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;">
+            <span><i class="ri-calendar-close-line"></i> <strong>Academic Calendar Holiday:</strong> {{ current_date }} is declared as a <strong>Holiday ({% if calendar_override and calendar_override.title %}{{ calendar_override.title }}{% else %}Institute Leave{% endif %})</strong>. Attendance marking is disabled and excluded from attendance calculations.</span>
+            <a href="{% url 'staffs:academic_calendar_console' %}" style="background: #991b1b; color: #ffffff; padding: 6px 12px; border-radius: 6px; font-size: 0.8rem; text-decoration: none;">Open Academic Calendar</a>
         </div>
         {% elif is_working_saturday %}
         <div class="messages" style="background: #eff6ff; color: #1e40af; border: 1.5px solid #bfdbfe; padding: 12px 16px; border-radius: 10px; font-weight: 600; margin-bottom: 12px; display: flex; align-items: center; gap: 8px;">
@@ -1008,6 +1009,7 @@
             </div>
         </div>
 
+        {% if not is_calendar_holiday %}
         <!-- BATCH SWITCHER TOOLBAR -->
         <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; background: #f8fafc; padding: 10px 16px; border-radius: 12px; border: 1px solid var(--border); flex-wrap: wrap; margin-top: -4px;">
             <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
@@ -1055,7 +1057,6 @@
                     <button type="button" class="btn-bulk-fast btn-bulk-pres" onclick="markAllVisible('Present')" title="Mark visible students as Present">✅ Mark All Present</button>
                     <button type="button" class="btn-bulk-fast btn-bulk-abs" onclick="markAllVisible('Absent')" title="Mark visible students as Absent">❌ Mark All Absent</button>
                     <button type="button" class="btn-bulk-fast btn-bulk-clear" onclick="clearAllVisible()" title="Clear attendance selections for visible students">🧹 Clear Attendance</button>
-                    <button type="submit" name="mark_as_holiday" value="true" class="btn-bulk-fast" style="color: #991b1b; background: #fef2f2; border-color: #fecaca;" onclick="return confirm('Mark this class session as a Holiday for all students? It will be excluded from attendance calculations.');" title="Mark session as Holiday (excluded from attendance calculation)">🏖️ Mark as Holiday</button>
                 </div>
             </div>
 
@@ -1129,6 +1130,7 @@
                 {% endif %}
             </div>
         </form>
+        {% endif %}
     </div>
 
     <script>

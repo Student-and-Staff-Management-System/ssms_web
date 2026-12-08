@@ -315,17 +315,42 @@
                         <!-- Sports House -->
                         <div class="detail-item" style="margin-top: 15px; grid-column: 1 / -1;">
                             <strong>Sports House (Current Academic Year)</strong>
-                            <span style="font-weight: 600; font-size: 1.1em; color: #1e293b; display: block; margin-top: 5px;">
+                            <span style="font-weight: 600; font-size: 1.1em; color: #1e293b; display: inline-flex; align-items: center; gap: 8px; margin-top: 5px;">
+                                {% if sports_team_obj and sports_team_obj.logo %}
+                                    <img src="{{ sports_team_obj.logo.url }}" alt="{{ sports_team_obj.name }} Logo" width="28" height="28" style="width: 28px; height: 28px; object-fit: contain; border-radius: 6px; border: 1px solid #e2e8f0; background: #ffffff; padding: 2px;">
+                                {% endif %}
                                 {% if sports_allocation %}
-                                    🏆 {{ sports_allocation.get_sports_team_display }} <span style="font-size: 0.8em; color: #64748b; font-weight: 400;">({{ sports_allocation.academic_year }})</span>
+                                    {{ sports_allocation.get_sports_team_display }} <span style="font-size: 0.8em; color: #64748b; font-weight: 400;">({{ sports_allocation.academic_year }})</span>
                                 {% elif student.sports_team %}
-                                    🏆 {{ student.get_sports_team_display }}
+                                    {{ student.get_sports_team_display }}
                                 {% else %}
                                     <span style="color: #64748b; font-style: italic; font-weight: 400;">Not Assigned</span>
                                 {% endif %}
                             </span>
                         </div>
                     </div>
+                </div>
+
+                <!-- NPTEL Certificates -->
+                <div class="card">
+                    <h2 class="card-title">NPTEL Certificates</h2>
+                    {% if nptel_certificates %}
+                    <div style="display: flex; flex-direction: column; gap: 10px;">
+                        {% for cert in nptel_certificates %}
+                        <div style="padding: 12px 14px; border: 1px solid #e2e8f0; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+                            <div>
+                                <div style="font-weight: 600; color: #1e293b;">{{ cert.course_name }}</div>
+                                <div style="font-size: 0.88em; color: #475569; margin-top: 2px;">Score: <strong>{{ cert.mark }}%</strong></div>
+                            </div>
+                            {% if cert.certificate_file %}
+                            <a href="{{ cert.certificate_file.url }}" target="_blank" rel="noopener noreferrer" class="no-print" style="color: #5a7d7c; font-weight: 600; text-decoration: none; font-size: 0.9em;">View Certificate</a>
+                            {% endif %}
+                        </div>
+                        {% endfor %}
+                    </div>
+                    {% else %}
+                    <p style="color: #64748b; margin: 0;">No NPTEL certificates uploaded.</p>
+                    {% endif %}
                 </div>
 
                 <!-- Bank Info -->

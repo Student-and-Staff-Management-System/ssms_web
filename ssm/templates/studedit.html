@@ -500,6 +500,65 @@
                 </div>
             </div>
 
+            <!-- NPTEL Certificates Section -->
+            <div class="card" id="nptel">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; gap: 12px; flex-wrap: wrap;">
+                    <h2 class="card-title" style="margin: 0; border: none; padding: 0;">NPTEL Certificates</h2>
+                    <button type="button" class="submit-btn" style="padding: 8px 16px; font-size: 0.9em; border-radius: 6px;"
+                        onclick="toggleNptelForm()">+ Add Certificate</button>
+                </div>
+
+                <!-- Add NPTEL Certificate Inline Form -->
+                <div id="nptelForm"
+                    style="display: none; background: #f8fafc; padding: 16px; border-radius: 8px; border: 1px solid #e2e8f0; margin-bottom: 16px;">
+                    <div id="nptelError" role="alert"
+                        style="display: none; padding: 10px 12px; margin-bottom: 12px; border-radius: 6px; border: 1px solid #fecaca; background: #fef2f2; color: #991b1b; font-size: 0.9em;"></div>
+                    <div class="form-grid">
+                        <div class="input-group">
+                            <label for="nptelCourseName">Course / Certificate Name *</label>
+                            <input type="text" id="nptelCourseName" placeholder="e.g. Programming in Java">
+                        </div>
+                        <div class="input-group">
+                            <label for="nptelMark">Score / Mark (%) *</label>
+                            <input type="number" id="nptelMark" min="0" max="100" step="0.01" placeholder="e.g. 82.50">
+                        </div>
+                        <div class="input-group">
+                            <label for="nptelFile">Certificate File (PDF / Image) *</label>
+                            <input type="file" id="nptelFile" accept=".pdf,image/*">
+                        </div>
+                    </div>
+                    <div style="margin-top: 14px; display: flex; justify-content: flex-end; gap: 10px;">
+                        <button type="button" class="cancel-btn" style="padding: 8px 18px; font-size: 0.9em; border-radius: 6px;"
+                            onclick="toggleNptelForm()">Cancel</button>
+                        <button type="button" id="nptelSaveBtn" class="submit-btn"
+                            style="padding: 8px 18px; font-size: 0.9em; border-radius: 6px;"
+                            onclick="addNptelCertificate()">Save Certificate</button>
+                    </div>
+                </div>
+
+                <div id="nptelList" style="display: flex; flex-direction: column; gap: 12px;">
+                    {% for cert in nptel_certificates %}
+                    <div class="nptel-item" id="nptel-{{ cert.id }}"
+                        style="padding: 14px 16px; border: 1px solid #e2e8f0; border-radius: 8px; background: #fff; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+                        <div>
+                            <div style="font-weight: 600; font-size: 1rem; color: #1e293b;">{{ cert.course_name }}</div>
+                            <div style="font-size: 0.9em; color: #475569; margin-top: 4px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+                                <span>Score: <strong>{{ cert.mark }}%</strong></span>
+                                {% if cert.certificate_file %}
+                                <a href="{{ cert.certificate_file.url }}" target="_blank" rel="noopener noreferrer"
+                                    style="color: var(--primary-color, #5a7d7c); font-weight: 600; text-decoration: none;">View Certificate</a>
+                                {% endif %}
+                            </div>
+                        </div>
+                        <button type="button" onclick="deleteNptelCertificate({{ cert.id }})" aria-label="Delete {{ cert.course_name }}"
+                            style="padding: 6px 12px; border: 1px solid #fecaca; background: #fef2f2; color: #dc2626; border-radius: 6px; font-size: 0.85em; font-weight: 600; cursor: pointer;">Delete</button>
+                    </div>
+                    {% empty %}
+                    <p id="nptelEmptyMsg" style="margin: 0; color: #64748b; font-size: 0.95em;">No NPTEL certificates added yet.</p>
+                    {% endfor %}
+                </div>
+            </div>
+
             <!-- Document Management -->
             <div class="card">
                 <h2 class="card-title">Document Uploads</h2>
@@ -886,6 +945,130 @@
             }
         }
 
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        function toggleNptelForm() {
+            const form = document.getElementById('nptelForm');
+            const errBox = document.getElementById('nptelError');
+            if (errBox) {
+                errBox.style.display = 'none';
+                errBox.textContent = '';
+            }
+            form.style.display = form.style.display === 'none' ? 'block' : 'none';
+        }
+
+        function showNptelError(msg) {
+            const errBox = document.getElementById('nptelError');
+            if (errBox) {
+                errBox.textContent = msg;
+                errBox.style.display = 'block';
+            }
+        }
+
+        async function addNptelCertificate() {
+            const courseInput = document.getElementById('nptelCourseName');
+            const markInput = document.getElementById('nptelMark');
+            const fileInput = document.getElementById('nptelFile');
+            const saveBtn = document.getElementById('nptelSaveBtn');
+
+            const courseName = courseInput.value.trim();
+            const markVal = markInput.value.trim();
+            const file = fileInput.files[0];
+
+            if (!courseName) {
+                showNptelError('Course / Certificate name is required.');
+                courseInput.focus();
+                return;
+            }
+            const parsedMark = Number(markVal);
+            if (markVal === '' || Number.isNaN(parsedMark) || parsedMark < 0 || parsedMark > 100) {
+                showNptelError('Enter a valid score between 0 and 100.');
+                markInput.focus();
+                return;
+            }
+            if (!file) {
+                showNptelError('Please choose a PDF or image certificate file.');
+                fileInput.focus();
+                return;
+            }
+
+            const formData = new FormData();
+            formData.append('course_name', courseName);
+            formData.append('mark', markVal);
+            formData.append('certificate_file', file);
+
+            saveBtn.disabled = true;
+            saveBtn.textContent = 'Saving...';
+
+            try {
+                const response = await fetch("{% url 'add_nptel_api' %}", {
+                    method: 'POST',
+                    headers: { 'X-CSRFToken': csrftoken },
+                    body: formData
+                });
+                const data = await response.json();
+                if (data.success) {
+                    const emptyMsg = document.getElementById('nptelEmptyMsg');
+                    if (emptyMsg) emptyMsg.remove();
+
+                    const list = document.getElementById('nptelList');
+                    const item = document.createElement('div');
+                    item.className = 'nptel-item';
+                    item.id = `nptel-${data.id}`;
+                    item.style = "padding: 14px 16px; border: 1px solid #e2e8f0; border-radius: 8px; background: #fff; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;";
+                    item.innerHTML = `
+                        <div>
+                            <div style="font-weight: 600; font-size: 1rem; color: #1e293b;">${escapeHtml(data.course_name)}</div>
+                            <div style="font-size: 0.9em; color: #475569; margin-top: 4px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+                                <span>Score: <strong>${escapeHtml(data.mark)}%</strong></span>
+                                ${data.file_url ? `<a href="${escapeHtml(data.file_url)}" target="_blank" rel="noopener noreferrer" style="color: var(--primary-color, #5a7d7c); font-weight: 600; text-decoration: none;">View Certificate</a>` : ''}
+                            </div>
+                        </div>
+                        <button type="button" onclick="deleteNptelCertificate(${data.id})" style="padding: 6px 12px; border: 1px solid #fecaca; background: #fef2f2; color: #dc2626; border-radius: 6px; font-size: 0.85em; font-weight: 600; cursor: pointer;">Delete</button>
+                    `;
+                    list.prepend(item);
+
+                    courseInput.value = '';
+                    markInput.value = '';
+                    fileInput.value = '';
+                    toggleNptelForm();
+                } else {
+                    showNptelError(data.error || 'Unable to save NPTEL certificate.');
+                }
+            } catch (err) {
+                console.error(err);
+                showNptelError('Network error while uploading certificate.');
+            } finally {
+                saveBtn.disabled = false;
+                saveBtn.textContent = 'Save Certificate';
+            }
+        }
+
+        async function deleteNptelCertificate(id) {
+            if (!confirm('Delete this NPTEL certificate?')) return;
+            try {
+                const response = await fetch("{% url 'delete_nptel_api' %}", {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRFToken': csrftoken
+                    },
+                    body: JSON.stringify({ nptel_id: id })
+                });
+                const data = await response.json();
+                if (data.success) {
+                    const row = document.getElementById(`nptel-${id}`);
+                    if (row) row.remove();
+                }
+            } catch (err) {
+                console.error(err);
+            }
+        }
+
         // --- Handle Direct Links (Hash Navigation) ---
         document.addEventListener('DOMContentLoaded', function () {
             const hash = window.location.hash;
@@ -906,6 +1089,16 @@
                 setTimeout(() => {
                     document.getElementById('projTitle').focus();
                 }, 500); // slight delay to allow toggle animation/render if any
+            } else if (hash === '#nptel') {
+                document.getElementById('nptel').scrollIntoView({ behavior: 'smooth' });
+                const form = document.getElementById('nptelForm');
+                if (form && form.style.display === 'none') {
+                    toggleNptelForm();
+                }
+                setTimeout(() => {
+                    const input = document.getElementById('nptelCourseName');
+                    if (input) input.focus();
+                }, 400);
             }
         });
 

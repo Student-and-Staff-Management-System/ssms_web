@@ -1,4 +1,5 @@
 from django.db import models
+from django.core.validators import MinValueValidator, MaxValueValidator
 from django.contrib.auth.hashers import make_password, check_password
 from ssm.validators import validate_file_size
 from ssm.upload_paths import (
@@ -10,7 +11,7 @@ from ssm.upload_paths import (
     staff_seminar_order_path, staff_joining_order_path, 
     staff_appointment_order_path, staff_board_order_path, 
     staff_joining_letter_path, staff_sslc_marksheet_path, staff_hsc_marksheet_path, staff_student_guided_thesis_path,
-    staff_student_guided_papers_path, staff_research_project_path
+    staff_student_guided_papers_path, staff_research_project_path, staff_nptel_certificate_path
 )
 
 
@@ -821,6 +822,31 @@ class StaffResearchProject(models.Model):
         return f"{self.title} ({self.status})"
 
 
+class StaffNPTELCertificate(models.Model):
+    """NPTEL course certificate earned by staff."""
+    staff = models.ForeignKey(Staff, on_delete=models.CASCADE, related_name='nptel_certificates')
+    course_name = models.CharField(max_length=255, verbose_name="Course / Certificate Name")
+    mark = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        validators=[MinValueValidator(0), MaxValueValidator(100)],
+        verbose_name="Score / Mark (%)"
+    )
+    certificate_file = models.FileField(
+        upload_to=staff_nptel_certificate_path,
+        validators=[validate_file_size],
+        verbose_name="Certificate File (PDF / Image)",
+        help_text="Upload NPTEL certificate (PDF or Image)"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+
+    def __str__(self):
+        return f"{self.staff.name} - {self.course_name} ({self.mark}%)"
+
+
 class Subject(models.Model):
     name = models.CharField(max_length=255)
     code = models.CharField(max_length=50) 
@@ -898,6 +924,48 @@ class PublishedTimetableVersion(models.Model):
 
     def __str__(self):
         return f"Sem {self.semester} ({self.from_date} to {self.to_date}) - {self.version_name}"
+
+
+class SemesterSetting(models.Model):
+    """Stores per-semester timetable visibility and default effective date settings."""
+    semester = models.IntegerField(
+        unique=True,
+        validators=[MinValueValidator(1), MaxValueValidator(8)],
+        help_text="Semester 1 to 8"
+    )
+    is_enabled = models.BooleanField(
+        default=True,
+        help_text="When disabled, timetables for this semester are hidden across staff and student portals."
+    )
+    academic_year = models.CharField(max_length=20, default='2026-2027', blank=True)
+    from_date = models.DateField(null=True, blank=True, help_text="Effective From Date")
+    to_date = models.DateField(null=True, blank=True, help_text="Effective To Date")
+    updated_by = models.ForeignKey(Staff, on_delete=models.SET_NULL, null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['semester']
+        verbose_name = "Semester Setting"
+        verbose_name_plural = "Semester Settings"
+
+    @classmethod
+    def get_disabled_semesters(cls):
+        return set(cls.objects.filter(is_enabled=False).values_list('semester', flat=True))
+
+    @classmethod
+    def is_semester_enabled(cls, semester):
+        if not semester:
+            return True
+        try:
+            sem_int = int(semester)
+        except (TypeError, ValueError):
+            return True
+        setting = cls.objects.filter(semester=sem_int).only('is_enabled').first()
+        return setting.is_enabled if setting is not None else True
+
+    def __str__(self):
+        state = "Enabled" if self.is_enabled else "Disabled"
+        return f"Semester {self.semester} ({state})"
 
 
 class Timetable(models.Model):
@@ -1369,6 +1437,11 @@ class ClassSubstitutionRequest(models.Model):
 
 
 class StaffHourSwapRequest(models.Model):
+    SWAP_TYPE_CHOICES = [
+        ('temporary', 'Temporary (Single Date)'),
+        ('permanent', 'Permanent (Weekly Timetable)'),
+    ]
+
     STATUS_CHOICES = [
         ('Pending', 'Pending'),
         ('Approved', 'Approved'),
@@ -1381,16 +1454,26 @@ class StaffHourSwapRequest(models.Model):
         ('PRIMARY_TEACHER', 'Primary Subject Staff retains Credit'),
     ]
 
+    swap_type = models.CharField(max_length=20, choices=SWAP_TYPE_CHOICES, default='temporary')
+
     requester = models.ForeignKey(Staff, on_delete=models.CASCADE, related_name='hour_swaps_requested')
     target_staff = models.ForeignKey(Staff, on_delete=models.CASCADE, related_name='hour_swaps_received')
     
-    requester_date = models.DateField(help_text="Date of requester's period to give up")
+    requester_date = models.DateField(null=True, blank=True, help_text="Date of requester's period to give up")
+    requester_day = models.CharField(max_length=15, blank=True, null=True, help_text="Day of week for requester's period")
     requester_period = models.IntegerField(help_text="Requester's period (1-7)")
     requester_subject = models.ForeignKey(Subject, on_delete=models.CASCADE, related_name='swap_requester_subjects')
+    requester_timetable = models.ForeignKey(Timetable, on_delete=models.SET_NULL, null=True, blank=True, related_name='permanent_swaps_as_requester')
     
-    target_date = models.DateField(help_text="Date of target staff's period to take in exchange")
+    target_date = models.DateField(null=True, blank=True, help_text="Date of target staff's period to take in exchange")
+    target_day = models.CharField(max_length=15, blank=True, null=True, help_text="Day of week for target staff's period")
     target_period = models.IntegerField(help_text="Target staff's period (1-7)")
     target_subject = models.ForeignKey(Subject, on_delete=models.CASCADE, related_name='swap_target_subjects')
+    target_timetable = models.ForeignKey(Timetable, on_delete=models.SET_NULL, null=True, blank=True, related_name='permanent_swaps_as_target')
+
+    academic_year = models.CharField(max_length=20, blank=True, null=True)
+    semester = models.IntegerField(blank=True, null=True)
+    batch = models.CharField(max_length=10, blank=True, null=True)
     
     reason = models.TextField(blank=True, null=True, help_text="Reason for requesting swap")
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='Pending')
@@ -1406,10 +1489,15 @@ class StaffHourSwapRequest(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        ordering = ['-requester_date', 'requester_period']
-        unique_together = ('requester', 'requester_date', 'requester_period')
+        ordering = ['-created_at', '-requester_date', 'requester_period']
 
     def __str__(self):
+        if self.swap_type == 'permanent':
+            return (
+                f"Permanent Swap (Sem {self.semester}: "
+                f"{self.requester.name} {self.requester_day} P{self.requester_period} <-> "
+                f"{self.target_staff.name} {self.target_day} P{self.target_period}) [{self.status}]"
+            )
         return f"Swap ({self.requester.name} P{self.requester_period} [{self.requester_date}] <-> {self.target_staff.name} P{self.target_period} [{self.target_date}]) [{self.status}]"
 
 
@@ -1542,34 +1630,49 @@ class AcademicCalendarOverride(models.Model):
         ('Thursday', 'Thursday Order'),
         ('Friday', 'Friday Order'),
     ]
-    
+    SEMESTER_TYPE_CHOICES = [
+        ('All', 'All'),
+        ('Odd', 'Odd Semester'),
+        ('Even', 'Even Semester'),
+    ]
+
     date = models.DateField(unique=True)
     day_type = models.CharField(max_length=20, choices=DAY_TYPE_CHOICES, default='Holiday')
     day_order = models.CharField(
-        max_length=20, 
-        choices=DAY_ORDER_CHOICES, 
-        blank=True, 
-        null=True, 
+        max_length=20,
+        choices=DAY_ORDER_CHOICES,
+        blank=True,
+        null=True,
         help_text="Effective Day Order for timetable (e.g. Monday Order for a working Saturday)"
     )
-    title = models.CharField(max_length=150, help_text="e.g. Govt Holiday, Working Saturday - Monday Order")
+    title = models.CharField(
+        max_length=200,
+        blank=True,
+        default='',
+        help_text="e.g. Commencement of Even Semester, Holiday, National Energy Conservation Day"
+    )
     description = models.TextField(blank=True, null=True)
+    academic_year = models.CharField(max_length=20, blank=True, default='2026-2027', db_index=True)
+    semester_type = models.CharField(max_length=10, choices=SEMESTER_TYPE_CHOICES, default='All')
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        ordering = ['-date']
-        verbose_name = "Academic Calendar Override"
-        verbose_name_plural = "Academic Calendar Overrides"
+        ordering = ['date']
+        verbose_name = "Academic Calendar Entry"
+        verbose_name_plural = "Academic Calendar Entries"
 
     def __str__(self):
+        label = self.title or ('Holiday' if self.day_type == 'Holiday' else 'Instructional Day')
         if self.day_type == 'Holiday':
-            return f"Holiday on {self.date}: {self.title}"
-        return f"Working Day on {self.date} ({self.day_order} Order): {self.title}"
+            return f"Holiday on {self.date}: {label}"
+        order_str = f" ({self.day_order} Order)" if self.day_order else ""
+        return f"Working Day on {self.date}{order_str}: {label}"
 
 
 class StaffNotification(models.Model):
     NOTIFICATION_TYPES = [
         ('hour_swap', 'Mutual Hour Swap'),
+        ('permanent_swap', 'Permanent Timetable Swap'),
         ('substitution', 'Class Substitution'),
         ('leave', 'Leave Request'),
         ('bonafide', 'Bonafide Certificate'),

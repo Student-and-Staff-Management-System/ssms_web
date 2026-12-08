@@ -143,7 +143,7 @@ class StaffLeaveRequestForm(forms.ModelForm):
         
         return cleaned_data
 
-from .models import StaffQualification, StaffPastDesignation, StaffMembership, StaffResearchProject
+from .models import StaffQualification, StaffPastDesignation, StaffMembership, StaffResearchProject, StaffNPTELCertificate
 
 class StaffQualificationForm(forms.ModelForm):
     class Meta:
@@ -207,4 +207,47 @@ class StaffResearchProjectForm(forms.ModelForm):
         self.fields['funded_by'].required = True
         if not self.instance or not self.instance.pk:
             self.fields['supporting_document'].required = True
+
+
+class StaffNPTELCertificateForm(forms.ModelForm):
+    ALLOWED_EXTENSIONS = {'.pdf', '.png', '.jpg', '.jpeg', '.webp'}
+
+    class Meta:
+        model = StaffNPTELCertificate
+        fields = ['course_name', 'mark', 'certificate_file']
+        widgets = {
+            'course_name': forms.TextInput(attrs={'placeholder': 'e.g. Cloud Computing'}),
+            'mark': forms.NumberInput(attrs={'min': '0', 'max': '100', 'step': '0.01', 'placeholder': 'e.g. 85.50'}),
+            'certificate_file': forms.ClearableFileInput(attrs={'accept': '.pdf,image/*'}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['course_name'].required = True
+        self.fields['mark'].required = True
+        is_edit = bool(self.instance and self.instance.pk)
+        self.fields['certificate_file'].required = not is_edit
+
+    def clean_course_name(self):
+        name = (self.cleaned_data.get('course_name') or '').strip()
+        if not name:
+            raise forms.ValidationError("Course / certificate name is required.")
+        return name
+
+    def clean_mark(self):
+        mark = self.cleaned_data.get('mark')
+        if mark is None:
+            raise forms.ValidationError("Mark is required.")
+        if mark < 0 or mark > 100:
+            raise forms.ValidationError("Mark must be between 0 and 100.")
+        return mark
+
+    def clean_certificate_file(self):
+        uploaded = self.cleaned_data.get('certificate_file')
+        if uploaded and hasattr(uploaded, 'name'):
+            import os
+            ext = os.path.splitext(uploaded.name)[1].lower()
+            if ext and ext not in self.ALLOWED_EXTENSIONS:
+                raise forms.ValidationError("Upload a valid PDF or image file (.pdf, .png, .jpg, .jpeg, .webp).")
+        return uploaded
 

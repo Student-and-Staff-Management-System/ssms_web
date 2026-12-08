@@ -99,16 +99,36 @@
 
 {% block content %}
 <div class="report-container">
-    <div class="report-header">
+    <div class="report-header" style="flex-wrap: wrap; gap: 12px;">
         <div class="class-info">
             Semester: <span>{{ semester }}</span>
             {% if batch and batch != 'All' %}
             | Batch: <span>{{ batch }}</span>
             {% endif %}
+            {% if selected_archive_ay %}
+            | Cohort: <span>{{ selected_archive_ay }} (Archived)</span>
+            {% else %}
+            | Cohort: <span>Current Active Term</span>
+            {% endif %}
         </div>
-        <button onclick="window.print()" style="background: var(--primary); color: white; border: none; padding: 8px 16px; border-radius: 6px; cursor: pointer; font-weight: 500;">
-            <i class="ri-printer-line" style="margin-right: 5px;"></i> Print Report
-        </button>
+        <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
+            {% if available_archive_years %}
+            <form method="GET" style="display: flex; gap: 6px; align-items: center;">
+                <select name="archive_ay" onchange="this.form.submit()" style="padding: 7px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text-main); font-size: 0.85rem;">
+                    <option value="">Current Active Cohort</option>
+                    {% for ay in available_archive_years %}
+                    <option value="{{ ay }}" {% if selected_archive_ay == ay %}selected{% endif %}>Archived Cohort: {{ ay }}</option>
+                    {% endfor %}
+                </select>
+            </form>
+            {% endif %}
+            <a href="{% url 'staffs:historical_attendance' %}?scope=my_class" style="background: var(--surface); color: var(--text-main); border: 1px solid var(--border); padding: 7px 14px; border-radius: 6px; text-decoration: none; font-size: 0.85rem; font-weight: 500;">
+                <i class="ri-history-line"></i> Archived History
+            </a>
+            <button onclick="window.print()" style="background: var(--primary); color: white; border: none; padding: 8px 16px; border-radius: 6px; cursor: pointer; font-weight: 500;">
+                <i class="ri-printer-line" style="margin-right: 5px;"></i> Print Report
+            </button>
+        </div>
     </div>
 
     <table>

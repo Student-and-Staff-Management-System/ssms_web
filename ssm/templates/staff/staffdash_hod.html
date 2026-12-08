@@ -150,7 +150,11 @@
                     <h4 style="font-size: 0.95rem;">{{ subject.name }}</h4>
                     <div style="display: flex; gap: 8px; margin-top: auto;">
                         <a href="{% url 'staffs:manage_marks' subject.id %}" style="flex: 1; text-align: center; background: var(--bg-body); padding: 8px; border-radius: 6px; font-size: 0.8rem; text-decoration: none; color: var(--text-main); border: 1px solid var(--border);">Marks</a>
+                        {% if not is_today_holiday %}
                         <a href="{% url 'staffs:manage_attendance' subject.id %}" style="flex: 1; text-align: center; background: var(--primary); padding: 8px; border-radius: 6px; font-size: 0.8rem; text-decoration: none; color: white;">Attendance</a>
+                        {% else %}
+                        <span style="flex: 1; text-align: center; background: #fef2f2; color: #991b1b; padding: 8px; border-radius: 6px; font-size: 0.8rem; border: 1px solid #fecaca; font-weight: 600;">Holiday</span>
+                        {% endif %}
                     </div>
                 </div>
                 {% empty %}
@@ -279,6 +283,11 @@
                     <div class="action-tile-icon">📚</div>
                     <h4>Semesters</h4>
                     <p>Promote semesters & manage batches.</p>
+                </a>
+                <a href="{% url 'staffs:historical_attendance' %}" class="action-tile" style="border-left: 4px solid var(--primary);">
+                    <div class="action-tile-icon"><i class="ri-history-line" style="color: var(--primary); font-size: 1.8rem;"></i></div>
+                    <h4>Attendance Archive</h4>
+                    <p>View all historical attendance &amp; manually save semester snapshots to DB.</p>
                 </a>
                 <a href="{% url 'staffs:passed_out_batches' %}" class="action-tile">
                     <div class="action-tile-icon">🎓</div>

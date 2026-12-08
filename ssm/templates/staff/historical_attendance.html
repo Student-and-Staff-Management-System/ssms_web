@@ -1,0 +1,910 @@
+{% extends 'staff/staff_base.html' %}
+{% load static %}
+
+{% block title %}Historical Attendance Archive | Staff Portal{% endblock %}
+
+{% block page_title %}Historical Attendance Archive{% endblock %}
+{% block page_subtitle %}Semester-wise attendance archive organized for department, class, and course review.{% endblock %}
+
+{% block extra_css %}
+<style>
+    .ha-wrap {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        margin-top: 10px;
+    }
+
+    .ha-card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 14px 18px;
+    }
+
+    .ha-save-banner {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 12px;
+        border-left: 3px solid var(--primary);
+    }
+
+    .ha-save-info h3 {
+        margin: 0 0 2px 0;
+        font-size: 0.95rem;
+        font-weight: 600;
+        color: var(--text-main);
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .ha-save-info p {
+        margin: 0;
+        font-size: 0.82rem;
+        color: var(--text-muted);
+    }
+
+    .ha-inline-form {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        gap: 10px;
+    }
+
+    .ha-field {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+    }
+
+    .ha-field label {
+        font-size: 0.72rem;
+        font-weight: 600;
+        color: var(--text-secondary);
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+    }
+
+    .ha-input,
+    .ha-select {
+        height: 36px;
+        padding: 0 10px;
+        border: 1px solid var(--border-strong, var(--border));
+        border-radius: 6px;
+        background: var(--surface-elevated, var(--surface));
+        color: var(--text-main);
+        font-size: 0.85rem;
+        min-width: 120px;
+    }
+
+    .ha-btn {
+        height: 36px;
+        padding: 0 14px;
+        border-radius: 6px;
+        border: 1px solid transparent;
+        font-size: 0.84rem;
+        font-weight: 600;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        text-decoration: none;
+        white-space: nowrap;
+        transition: background 120ms ease, border-color 120ms ease;
+    }
+
+    .ha-btn-sm {
+        height: 30px;
+        padding: 0 10px;
+        font-size: 0.78rem;
+    }
+
+    .ha-btn-primary {
+        background: var(--primary);
+        color: #ffffff;
+    }
+
+    .ha-btn-primary:hover {
+        background: var(--primary-hover, var(--primary-dark));
+    }
+
+    .ha-btn-outline {
+        background: var(--surface);
+        color: var(--text-primary);
+        border-color: var(--border);
+    }
+
+    .ha-btn-outline:hover {
+        background: var(--surface-hover);
+    }
+
+    .ha-nav-row {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: center;
+        gap: 10px;
+    }
+
+    .ha-scope-tabs,
+    .ha-sem-tabs,
+    .ha-mode-tabs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        align-items: center;
+    }
+
+    .ha-tab {
+        padding: 7px 12px;
+        border-radius: 6px;
+        font-size: 0.82rem;
+        font-weight: 600;
+        text-decoration: none;
+        border: 1px solid var(--border);
+        color: var(--text-secondary);
+        background: var(--surface);
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+    }
+
+    .ha-tab:hover {
+        background: var(--surface-hover);
+        color: var(--text-main);
+    }
+
+    .ha-tab.active {
+        background: var(--primary);
+        color: #ffffff;
+        border-color: var(--primary);
+    }
+
+    .ha-tab-count {
+        font-size: 0.72rem;
+        padding: 1px 6px;
+        border-radius: 6px;
+        background: rgba(15, 23, 42, 0.08);
+    }
+
+    .ha-tab.active .ha-tab-count {
+        background: rgba(255, 255, 255, 0.22);
+        color: #ffffff;
+    }
+
+    .ha-sem-bar {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 10px 14px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+    }
+
+    .ha-kpi-grid {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 10px;
+    }
+
+    .ha-kpi {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 12px 14px;
+    }
+
+    .ha-kpi-label {
+        font-size: 0.72rem;
+        color: var(--text-muted);
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+    }
+
+    .ha-kpi-val {
+        font-size: 1.3rem;
+        font-weight: 700;
+        color: var(--text-main);
+        margin-top: 2px;
+    }
+
+    .ha-table-wrap {
+        overflow-x: auto;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--surface);
+    }
+
+    .ha-table {
+        width: 100%;
+        border-collapse: collapse;
+        min-width: 720px;
+        font-size: 0.83rem;
+    }
+
+    .ha-table th {
+        background: var(--surface-subtle, var(--surface-hover));
+        color: var(--text-secondary);
+        font-size: 0.74rem;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+        padding: 9px 12px;
+        text-align: left;
+        border-bottom: 1px solid var(--border);
+        white-space: nowrap;
+    }
+
+    .ha-table td {
+        padding: 8px 12px;
+        border-bottom: 1px solid var(--border);
+        color: var(--text-primary);
+        vertical-align: middle;
+    }
+
+    .ha-table tbody tr:hover {
+        background: var(--surface-hover);
+    }
+
+    .ha-sticky-col {
+        position: sticky;
+        left: 0;
+        z-index: 2;
+        background: var(--surface);
+        border-right: 1px solid var(--border);
+        min-width: 200px;
+    }
+
+    .ha-table th.ha-sticky-col {
+        z-index: 3;
+        background: var(--surface-subtle, var(--surface-hover));
+    }
+
+    .ha-table tbody tr:hover .ha-sticky-col {
+        background: var(--surface-hover);
+    }
+
+    .ha-badge {
+        display: inline-block;
+        padding: 2px 8px;
+        border-radius: 6px;
+        font-size: 0.75rem;
+        font-weight: 600;
+        white-space: nowrap;
+    }
+
+    .ha-badge-safe {
+        background: var(--success-surface, #dcfce7);
+        color: var(--success-text, #166534);
+        border: 1px solid var(--success-border, #bbf7d0);
+    }
+
+    .ha-badge-warn {
+        background: var(--warning-surface, #fef3c7);
+        color: var(--warning-text, #92400e);
+        border: 1px solid var(--warning-border, #fde68a);
+    }
+
+    .ha-badge-crit {
+        background: var(--danger-surface, #fee2e2);
+        color: var(--danger-text, #991b1b);
+        border: 1px solid var(--danger-border, #fecaca);
+    }
+
+    .ha-badge-meta {
+        background: var(--surface-hover);
+        color: var(--text-secondary);
+        border: 1px solid var(--border);
+    }
+
+    .ha-cell-sub {
+        font-size: 0.72rem;
+        color: var(--text-muted);
+        margin-top: 2px;
+    }
+
+    .ha-pagination {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 10px 14px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        font-size: 0.83rem;
+        color: var(--text-secondary);
+    }
+
+    .ha-page-controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        align-items: center;
+    }
+
+    .ha-mobile-cards {
+        display: none;
+        flex-direction: column;
+        gap: 10px;
+    }
+
+    .ha-mobile-card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 12px 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+    }
+
+    .ha-mobile-course-pills {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px;
+    }
+
+    .ha-mobile-pill {
+        background: var(--surface-subtle, var(--surface-hover));
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 6px 8px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 0.76rem;
+    }
+
+    @media (max-width: 639px) {
+        .ha-kpi-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+
+        .ha-inline-form,
+        .ha-field,
+        .ha-input,
+        .ha-select,
+        .ha-btn {
+            width: 100%;
+        }
+
+        .ha-desktop-only {
+            display: none;
+        }
+
+        .ha-mobile-cards {
+            display: flex;
+        }
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="ha-wrap">
+    {% if messages %}
+        {% for message in messages %}
+        <div class="alert {% if message.tags == 'success' %}alert-success{% elif message.tags == 'error' %}alert-danger{% else %}alert-warning{% endif %}" style="padding: 12px 16px; border-radius: 8px; border: 1px solid var(--border);">
+            {{ message }}
+        </div>
+        {% endfor %}
+    {% endif %}
+
+    {% if is_hod_or_admin %}
+    <section class="ha-card ha-save-banner">
+        <div class="ha-save-info">
+            <h3><i class="ri-database-2-line" style="color: var(--primary);"></i> Save Current Attendance Snapshot (HOD)</h3>
+            <p>Persist semester attendance counts and session logs into permanent DB history before or independent of promotion.</p>
+        </div>
+        <form method="POST" action="{% url 'staffs:hod_save_attendance_records' %}" class="ha-inline-form">
+            {% csrf_token %}
+            <input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <div class="ha-field">
+                <label for="save_semester">Semester</label>
+                <select id="save_semester" name="semester" class="ha-select">
+                    <option value="">All Semesters (1-8)</option>
+                    {% for s in semester_range %}
+                    <option value="{{ s }}" {% if effective_sem_int == s %}selected{% endif %}>Semester {{ s }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="ha-field">
+                <label for="save_ay">Academic Year</label>
+                <input id="save_ay" type="text" name="academic_year" value="{{ selected_ay|default:default_academic_year }}" class="ha-input" placeholder="2026-2027">
+            </div>
+            <button type="submit" class="ha-btn ha-btn-primary">
+                <i class="ri-save-3-line"></i> Save Records to DB
+            </button>
+        </form>
+    </section>
+    {% endif %}
+
+    <!-- Scope Tabs + Semester Tabs Bar -->
+    <section class="ha-sem-bar">
+        <div class="ha-sem-tabs">
+            <span style="font-size: 0.78rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase; margin-right: 4px;">Semester:</span>
+            <a href="?scope={{ scope }}&semester=all{% if selected_ay %}&academic_year={{ selected_ay }}{% endif %}" class="ha-tab {% if selected_sem == 'all' or not effective_sem_int %}active{% endif %}">
+                All Semesters
+            </a>
+            {% for st in semester_tabs %}
+            <a href="?scope={{ scope }}&semester={{ st.semester }}{% if selected_ay %}&academic_year={{ selected_ay }}{% endif %}" class="ha-tab {% if effective_sem_int == st.semester %}active{% endif %}">
+                Sem {{ st.semester }}
+                <span class="ha-tab-count">{{ st.student_count }}</span>
+            </a>
+            {% endfor %}
+        </div>
+
+        {% if is_hod_or_admin or is_class_ic %}
+        <div class="ha-scope-tabs">
+            {% if is_hod_or_admin %}
+            <a href="?scope=all{% if selected_sem %}&semester={{ selected_sem }}{% endif %}" class="ha-tab {% if scope == 'all' %}active{% endif %}">
+                <i class="ri-building-line"></i> Department
+            </a>
+            {% endif %}
+            {% if is_class_ic %}
+            <a href="?scope=my_class" class="ha-tab {% if scope == 'my_class' %}active{% endif %}">
+                <i class="ri-group-line"></i> My Class
+            </a>
+            {% endif %}
+            <a href="?scope=my_courses" class="ha-tab {% if scope == 'my_courses' %}active{% endif %}">
+                <i class="ri-book-open-line"></i> My Courses
+            </a>
+        </div>
+        {% endif %}
+    </section>
+
+    <!-- Summary KPI Strip -->
+    <section class="ha-kpi-grid">
+        <div class="ha-kpi">
+            <div class="ha-kpi-label">Students</div>
+            <div class="ha-kpi-val">{{ summary_stats.distinct_students|default:0 }}</div>
+        </div>
+        <div class="ha-kpi">
+            <div class="ha-kpi-label">Courses</div>
+            <div class="ha-kpi-val">{{ summary_stats.distinct_courses|default:0 }}</div>
+        </div>
+        <div class="ha-kpi">
+            <div class="ha-kpi-label">Average Attendance</div>
+            <div class="ha-kpi-val" style="color: var(--primary);">{{ summary_stats.avg_percentage|default:0|floatformat:1 }}%</div>
+        </div>
+        <div class="ha-kpi">
+            <div class="ha-kpi-label">Deficit Entries (&lt;75%)</div>
+            <div class="ha-kpi-val" style="color: var(--danger, #dc2626);">{{ summary_stats.deficit_records|default:0 }}</div>
+        </div>
+    </section>
+
+    <!-- Filter Toolbar -->
+    <section class="ha-card">
+        <form method="GET" class="ha-inline-form">
+            <input type="hidden" name="scope" value="{{ scope }}">
+            <input type="hidden" name="view" value="{{ view_mode }}">
+            <div class="ha-field">
+                <label for="f_ay">Academic Year</label>
+                <select id="f_ay" name="academic_year" class="ha-select">
+                    <option value="">All Years</option>
+                    {% for ay in available_years %}
+                    <option value="{{ ay }}" {% if selected_ay == ay %}selected{% endif %}>{{ ay }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="ha-field">
+                <label for="f_sem">Semester</label>
+                <select id="f_sem" name="semester" class="ha-select">
+                    <option value="all" {% if selected_sem == 'all' or not effective_sem_int %}selected{% endif %}>All Semesters</option>
+                    {% for s in available_semesters %}
+                    <option value="{{ s }}" {% if effective_sem_int == s %}selected{% endif %}>Semester {{ s }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="ha-field">
+                <label for="f_course">Course</label>
+                <select id="f_course" name="subject_code" class="ha-select">
+                    <option value="">All Courses</option>
+                    {% for c in available_courses %}
+                    <option value="{{ c.subject_code }}" {% if selected_course == c.subject_code %}selected{% endif %}>{{ c.subject_code }} - {{ c.subject_name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="ha-field">
+                <label for="f_batch">Batch</label>
+                <select id="f_batch" name="batch" class="ha-select" style="min-width: 90px;">
+                    <option value="">All</option>
+                    <option value="A" {% if selected_batch == 'A' %}selected{% endif %}>Batch A</option>
+                    <option value="B" {% if selected_batch == 'B' %}selected{% endif %}>Batch B</option>
+                </select>
+            </div>
+            <div class="ha-field">
+                <label for="f_status">Attendance Status</label>
+                <select id="f_status" name="status" class="ha-select">
+                    <option value="">All Statuses</option>
+                    <option value="deficit" {% if selected_status == 'deficit' %}selected{% endif %}>Deficit (&lt;75%)</option>
+                    <option value="safe" {% if selected_status == 'safe' %}selected{% endif %}>Safe (&ge;75%)</option>
+                    <option value="warning" {% if selected_status == 'warning' %}selected{% endif %}>Warning (60-74%)</option>
+                    <option value="critical" {% if selected_status == 'critical' %}selected{% endif %}>Critical (&lt;60%)</option>
+                </select>
+            </div>
+            <div class="ha-field" style="flex: 1; min-width: 170px;">
+                <label for="f_q">Search</label>
+                <input id="f_q" type="text" name="q" value="{{ search_query }}" placeholder="Roll no, student name, course..." class="ha-input" style="width: 100%;">
+            </div>
+            <div class="ha-field">
+                <label for="f_pp">Rows / Page</label>
+                <select id="f_pp" name="per_page" class="ha-select" style="min-width: 85px;">
+                    <option value="25" {% if per_page == 25 %}selected{% endif %}>25</option>
+                    <option value="50" {% if per_page == 50 %}selected{% endif %}>50</option>
+                    <option value="100" {% if per_page == 100 %}selected{% endif %}>100</option>
+                </select>
+            </div>
+            <button type="submit" class="ha-btn ha-btn-primary"><i class="ri-filter-3-line"></i> Apply</button>
+            <a href="?scope={{ scope }}{% if selected_sem %}&semester={{ selected_sem }}{% endif %}" class="ha-btn ha-btn-outline">Reset</a>
+            <a href="?{{ base_qs_no_page }}&export=csv" class="ha-btn ha-btn-outline"><i class="ri-download-2-line"></i> Export CSV</a>
+        </form>
+    </section>
+
+    <!-- View Mode Switcher -->
+    <div class="ha-nav-row">
+        <div class="ha-mode-tabs">
+            {% if not effective_sem_int %}
+            <a href="?{{ base_qs_no_view }}&view=directory" class="ha-tab {% if view_mode == 'directory' %}active{% endif %}">
+                <i class="ri-stack-line"></i> Semester Directory
+            </a>
+            {% endif %}
+            {% if effective_sem_int %}
+            <a href="?{{ base_qs_no_view }}&view=matrix" class="ha-tab {% if view_mode == 'matrix' %}active{% endif %}">
+                <i class="ri-table-line"></i> Students Matrix (Sem {{ effective_sem_int }})
+            </a>
+            {% endif %}
+            <a href="?{{ base_qs_no_view }}&view=courses" class="ha-tab {% if view_mode == 'courses' %}active{% endif %}">
+                <i class="ri-book-2-line"></i> Course Summary ({{ course_summaries|length }})
+            </a>
+            <a href="?{{ base_qs_no_view }}&view=records" class="ha-tab {% if view_mode == 'records' %}active{% endif %}">
+                <i class="ri-file-list-3-line"></i> Detailed Logs
+            </a>
+        </div>
+        {% if effective_sem_int %}
+        <span style="font-size: 0.82rem; color: var(--text-muted);">
+            Viewing <strong>Semester {{ effective_sem_int }}</strong>
+            {% if selected_ay %} &middot; {{ selected_ay }}{% endif %}
+            {% if selected_course %} &middot; {{ selected_course }}{% endif %}
+        </span>
+        {% endif %}
+    </div>
+
+    <!-- MODE 1: SEMESTER DIRECTORY (Default when multiple semesters exist & All selected) -->
+    {% if view_mode == 'directory' %}
+    <section class="ha-table-wrap">
+        <table class="ha-table">
+            <thead>
+                <tr>
+                    <th>Semester</th>
+                    <th>Academic Year</th>
+                    <th style="text-align: center;">Students</th>
+                    <th style="text-align: center;">Courses</th>
+                    <th style="text-align: center;">Deficit (&lt;75%)</th>
+                    <th style="text-align: right;">Avg Attendance</th>
+                    <th>Last Saved</th>
+                    <th style="text-align: right;">Open</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for dir in semester_directory %}
+                <tr>
+                    <td style="font-weight: 700;">Semester {{ dir.semester }}</td>
+                    <td>{{ dir.academic_year }}</td>
+                    <td style="text-align: center;">{{ dir.student_count }}</td>
+                    <td style="text-align: center;">{{ dir.course_count }}</td>
+                    <td style="text-align: center;">
+                        {% if dir.deficit_count > 0 %}
+                        <span class="ha-badge ha-badge-crit">{{ dir.deficit_count }}</span>
+                        {% else %}
+                        <span class="ha-badge ha-badge-safe">0</span>
+                        {% endif %}
+                    </td>
+                    <td style="text-align: right;">
+                        <span class="ha-badge {% if dir.avg_pct >= 75 %}ha-badge-safe{% elif dir.avg_pct >= 60 %}ha-badge-warn{% else %}ha-badge-crit{% endif %}">
+                            {{ dir.avg_pct|floatformat:1 }}%
+                        </span>
+                    </td>
+                    <td style="font-size: 0.78rem; color: var(--text-muted);">{{ dir.last_saved|date:"d M Y, H:i" }}</td>
+                    <td style="text-align: right;">
+                        <div style="display: inline-flex; gap: 6px;">
+                            <a href="?scope={{ scope }}&semester={{ dir.semester }}&academic_year={{ dir.academic_year }}&view=matrix" class="ha-btn ha-btn-primary ha-btn-sm">
+                                Matrix
+                            </a>
+                            <a href="?scope={{ scope }}&semester={{ dir.semester }}&academic_year={{ dir.academic_year }}&view=courses" class="ha-btn ha-btn-outline ha-btn-sm">
+                                Courses
+                            </a>
+                            <a href="?scope={{ scope }}&semester={{ dir.semester }}&academic_year={{ dir.academic_year }}&export=csv" class="ha-btn ha-btn-outline ha-btn-sm">
+                                CSV
+                            </a>
+                        </div>
+                    </td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="8" style="text-align: center; padding: 36px; color: var(--text-muted);">
+                        No archived attendance records found yet.
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </section>
+
+    <!-- MODE 2: SEMESTER STUDENT MATRIX (1 Row per Student, Paginated for 300+ Students) -->
+    {% elif view_mode == 'matrix' %}
+    <section class="ha-desktop-only">
+        <div class="ha-table-wrap">
+            <table class="ha-table">
+                <thead>
+                    <tr>
+                        <th class="ha-sticky-col">Student (Roll No / Name)</th>
+                        <th style="text-align: center;">Overall</th>
+                        {% for mc in matrix_courses %}
+                        <th style="text-align: center;" title="{{ mc.subject_name }}">
+                            <div>{{ mc.subject_code }}</div>
+                            <div style="font-weight: 400; text-transform: none; font-size: 0.7rem; color: var(--text-muted); max-width: 110px; overflow: hidden; text-overflow: ellipsis;">{{ mc.subject_name }}</div>
+                        </th>
+                        {% endfor %}
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in matrix_rows %}
+                    <tr>
+                        <td class="ha-sticky-col">
+                            <div style="font-weight: 600; color: var(--text-main);">{{ row.name }}</div>
+                            <div style="font-size: 0.74rem; color: var(--text-muted);">{{ row.roll_number }} &middot; Batch {{ row.batch }}</div>
+                        </td>
+                        <td style="text-align: center;">
+                            <span class="ha-badge {% if row.overall_pct >= 75 %}ha-badge-safe{% elif row.overall_pct >= 60 %}ha-badge-warn{% else %}ha-badge-crit{% endif %}">
+                                {{ row.overall_pct }}%
+                            </span>
+                            <div class="ha-cell-sub">{{ row.overall_attended }}/{{ row.overall_total }}</div>
+                        </td>
+                        {% for cell in row.cells %}
+                        <td style="text-align: center;">
+                            {% if cell.exists %}
+                                <span style="font-weight: 600; color: {% if cell.is_low %}var(--danger, #dc2626){% else %}var(--text-primary){% endif %};">
+                                    {{ cell.percentage }}%
+                                </span>
+                                <div class="ha-cell-sub">{{ cell.attended }}/{{ cell.total }}{% if cell.od %} &middot; {{ cell.od }} OD{% endif %}</div>
+                            {% else %}
+                                <span style="color: var(--text-muted);">-</span>
+                            {% endif %}
+                        </td>
+                        {% endfor %}
+                    </tr>
+                    {% empty %}
+                    <tr>
+                        <td colspan="{{ matrix_courses|length|add:2 }}" style="text-align: center; padding: 36px; color: var(--text-muted);">
+                            No students matched the selected semester and filters.
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <!-- Mobile Matrix Condensed Record Cards (<640px) -->
+    <section class="ha-mobile-cards">
+        {% for row in matrix_rows %}
+        <div class="ha-mobile-card">
+            <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px;">
+                <div>
+                    <div style="font-weight: 700; color: var(--text-main);">{{ row.name }}</div>
+                    <div style="font-size: 0.76rem; color: var(--text-muted);">{{ row.roll_number }} &middot; Batch {{ row.batch }}</div>
+                </div>
+                <span class="ha-badge {% if row.overall_pct >= 75 %}ha-badge-safe{% elif row.overall_pct >= 60 %}ha-badge-warn{% else %}ha-badge-crit{% endif %}">
+                    {{ row.overall_pct }}% ({{ row.overall_attended }}/{{ row.overall_total }})
+                </span>
+            </div>
+            <div class="ha-mobile-course-pills">
+                {% for cell in row.cells %}
+                    {% if cell.exists %}
+                    <div class="ha-mobile-pill">
+                        <span style="font-weight: 600;">{{ cell.subject_code }}</span>
+                        <span style="font-weight: 700; color: {% if cell.is_low %}var(--danger, #dc2626){% else %}var(--primary){% endif %};">{{ cell.percentage }}%</span>
+                    </div>
+                    {% endif %}
+                {% endfor %}
+            </div>
+        </div>
+        {% empty %}
+        <div class="ha-card" style="text-align: center; color: var(--text-muted);">
+            No students matched the selected filters.
+        </div>
+        {% endfor %}
+    </section>
+
+    {% if matrix_page_obj and matrix_page_obj.paginator.num_pages > 1 %}
+    <div class="ha-pagination">
+        <span>Showing {{ matrix_page_obj.start_index }}–{{ matrix_page_obj.end_index }} of <strong>{{ matrix_page_obj.paginator.count }}</strong> students (Page {{ matrix_page_obj.number }} of {{ matrix_page_obj.paginator.num_pages }})</span>
+        <div class="ha-page-controls">
+            {% if matrix_page_obj.has_previous %}
+            <a href="?{{ base_qs_no_page }}&page=1" class="ha-btn ha-btn-outline ha-btn-sm">First</a>
+            <a href="?{{ base_qs_no_page }}&page={{ matrix_page_obj.previous_page_number }}" class="ha-btn ha-btn-outline ha-btn-sm">Prev</a>
+            {% endif %}
+            {% if matrix_page_obj.has_next %}
+            <a href="?{{ base_qs_no_page }}&page={{ matrix_page_obj.next_page_number }}" class="ha-btn ha-btn-outline ha-btn-sm">Next</a>
+            <a href="?{{ base_qs_no_page }}&page={{ matrix_page_obj.paginator.num_pages }}" class="ha-btn ha-btn-outline ha-btn-sm">Last</a>
+            {% endif %}
+        </div>
+    </div>
+    {% endif %}
+
+    <!-- MODE 3: CLEAN COURSE SUMMARY TABLE -->
+    {% elif view_mode == 'courses' %}
+    <section class="ha-table-wrap">
+        <table class="ha-table">
+            <thead>
+                <tr>
+                    <th>Sem &amp; Year</th>
+                    <th>Course</th>
+                    <th>Faculty</th>
+                    <th style="text-align: center;">Students</th>
+                    <th style="text-align: center;">&ge;75% Safe</th>
+                    <th style="text-align: center;">&lt;75% Deficit</th>
+                    <th style="text-align: right;">Avg Attendance</th>
+                    <th style="text-align: right;">Action</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for cs in course_summaries %}
+                <tr>
+                    <td>
+                        <div style="font-weight: 600;">Sem {{ cs.semester }}</div>
+                        <div style="font-size: 0.74rem; color: var(--text-muted);">{{ cs.academic_year }}</div>
+                    </td>
+                    <td>
+                        <div style="font-weight: 600;">{{ cs.subject_code }}</div>
+                        <div style="font-size: 0.78rem; color: var(--text-muted);">{{ cs.subject_name }}</div>
+                    </td>
+                    <td>{{ cs.course_staff_name|default:"-" }}</td>
+                    <td style="text-align: center; font-weight: 600;">{{ cs.student_count }}</td>
+                    <td style="text-align: center;"><span class="ha-badge ha-badge-safe">{{ cs.safe_count }}</span></td>
+                    <td style="text-align: center;">
+                        {% if cs.deficit_count > 0 %}
+                        <span class="ha-badge ha-badge-crit">{{ cs.deficit_count }}</span>
+                        {% else %}
+                        <span class="ha-badge ha-badge-meta">0</span>
+                        {% endif %}
+                    </td>
+                    <td style="text-align: right;">
+                        <span class="ha-badge {% if cs.avg_pct >= 75 %}ha-badge-safe{% elif cs.avg_pct >= 60 %}ha-badge-warn{% else %}ha-badge-crit{% endif %}">
+                            {{ cs.avg_pct|floatformat:1 }}%
+                        </span>
+                    </td>
+                    <td style="text-align: right;">
+                        <a href="?scope={{ scope }}&academic_year={{ cs.academic_year }}&semester={{ cs.semester }}&subject_code={{ cs.subject_code }}&view=records" class="ha-btn ha-btn-outline ha-btn-sm">
+                            View Students
+                        </a>
+                    </td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="8" style="text-align: center; padding: 36px; color: var(--text-muted);">
+                        No archived courses matched your filters.
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </section>
+
+    <!-- MODE 4: PAGINATED DETAILED LOGS -->
+    {% else %}
+    <section class="ha-desktop-only">
+        <div class="ha-table-wrap">
+            <table class="ha-table">
+                <thead>
+                    <tr>
+                        <th>Year / Sem</th>
+                        <th>Course</th>
+                        <th>Student</th>
+                        <th>Faculty</th>
+                        <th style="text-align: center;">Present + OD</th>
+                        <th style="text-align: center;">Absent</th>
+                        <th style="text-align: center;">Conducted</th>
+                        <th style="text-align: right;">Percentage</th>
+                        <th>Saved By / Source</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for rec in records %}
+                    <tr>
+                        <td>
+                            <div style="font-weight: 600;">{{ rec.academic_year }}</div>
+                            <div style="font-size: 0.74rem; color: var(--text-muted);">Sem {{ rec.semester }} &middot; Batch {{ rec.student_lab_batch }}</div>
+                        </td>
+                        <td>
+                            <div style="font-weight: 600;">{{ rec.subject_code }}</div>
+                            <div style="font-size: 0.78rem; color: var(--text-muted);">{{ rec.subject_name }}</div>
+                        </td>
+                        <td>
+                            <div style="font-weight: 600;">{{ rec.student_name }}</div>
+                            <div style="font-size: 0.74rem; color: var(--text-muted);">{{ rec.student_roll_number }}</div>
+                        </td>
+                        <td>{{ rec.course_staff_name|default:"-" }}</td>
+                        <td style="text-align: center; font-weight: 600;">
+                            {{ rec.attended_count }}
+                            {% if rec.od_count > 0 %}
+                            <span style="font-size: 0.72rem; color: var(--text-muted);">({{ rec.od_count }} OD)</span>
+                            {% endif %}
+                        </td>
+                        <td style="text-align: center;">{{ rec.absent_count }}</td>
+                        <td style="text-align: center;">{{ rec.total_classes }}</td>
+                        <td style="text-align: right;">
+                            <span class="ha-badge {% if rec.attendance_percentage >= 75 %}ha-badge-safe{% elif rec.attendance_percentage >= 60 %}ha-badge-warn{% else %}ha-badge-crit{% endif %}">
+                                {{ rec.attendance_percentage }}%
+                            </span>
+                        </td>
+                        <td>
+                            <div style="font-size: 0.78rem;">{{ rec.get_archive_source_display }}</div>
+                            <div style="font-size: 0.72rem; color: var(--text-muted);">{{ rec.archived_at|date:"d M Y, H:i" }}</div>
+                        </td>
+                    </tr>
+                    {% empty %}
+                    <tr>
+                        <td colspan="9" style="text-align: center; padding: 36px; color: var(--text-muted);">
+                            No historical attendance records matched your filters.
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <section class="ha-mobile-cards">
+        {% for rec in records %}
+        <div class="ha-mobile-card">
+            <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px;">
+                <div>
+                    <div style="font-weight: 700; color: var(--text-main);">{{ rec.student_name }}</div>
+                    <div style="font-size: 0.76rem; color: var(--text-muted);">{{ rec.student_roll_number }} &middot; Batch {{ rec.student_lab_batch }}</div>
+                </div>
+                <span class="ha-badge {% if rec.attendance_percentage >= 75 %}ha-badge-safe{% elif rec.attendance_percentage >= 60 %}ha-badge-warn{% else %}ha-badge-crit{% endif %}">
+                    {{ rec.attendance_percentage }}%
+                </span>
+            </div>
+            <div style="font-size: 0.85rem; font-weight: 600; color: var(--primary);">{{ rec.subject_code }} — {{ rec.subject_name }}</div>
+            <div style="display: flex; justify-content: space-between; font-size: 0.78rem; color: var(--text-secondary);">
+                <span>{{ rec.academic_year }} &middot; Sem {{ rec.semester }}</span>
+                <span>{{ rec.attended_count }}/{{ rec.total_classes }} attended ({{ rec.absent_count }} absent)</span>
+            </div>
+        </div>
+        {% empty %}
+        <div class="ha-card" style="text-align: center; color: var(--text-muted);">
+            No historical attendance records found.
+        </div>
+        {% endfor %}
+    </section>
+
+    {% if records_page_obj and records_page_obj.paginator.num_pages > 1 %}
+    <div class="ha-pagination">
+        <span>Showing {{ records_page_obj.start_index }}–{{ records_page_obj.end_index }} of <strong>{{ records_page_obj.paginator.count }}</strong> records (Page {{ records_page_obj.number }} of {{ records_page_obj.paginator.num_pages }})</span>
+        <div class="ha-page-controls">
+            {% if records_page_obj.has_previous %}
+            <a href="?{{ base_qs_no_page }}&page=1" class="ha-btn ha-btn-outline ha-btn-sm">First</a>
+            <a href="?{{ base_qs_no_page }}&page={{ records_page_obj.previous_page_number }}" class="ha-btn ha-btn-outline ha-btn-sm">Prev</a>
+            {% endif %}
+            {% if records_page_obj.has_next %}
+            <a href="?{{ base_qs_no_page }}&page={{ records_page_obj.next_page_number }}" class="ha-btn ha-btn-outline ha-btn-sm">Next</a>
+            <a href="?{{ base_qs_no_page }}&page={{ records_page_obj.paginator.num_pages }}" class="ha-btn ha-btn-outline ha-btn-sm">Last</a>
+            {% endif %}
+        </div>
+    </div>
+    {% endif %}
+    {% endif %}
+</div>
+{% endblock %}

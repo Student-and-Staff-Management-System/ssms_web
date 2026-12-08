@@ -164,6 +164,101 @@
                 grid-template-columns: 1fr;
             }
         }
+
+        .coverage-panel {
+            border: 1px solid var(--border-color, #e2e8f0);
+            border-radius: 8px;
+            padding: 14px 16px;
+            margin-bottom: 20px;
+            background: #f8fafc;
+        }
+
+        .coverage-panel.has-warning {
+            background: #fffbeb;
+            border-color: #fcd34d;
+        }
+
+        .coverage-panel.all-covered {
+            background: #ecfdf5;
+            border-color: #a7f3d0;
+        }
+
+        .coverage-header {
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+
+        .coverage-slot-list {
+            margin-top: 10px;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        .coverage-slot-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            flex-wrap: wrap;
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+            border-radius: 6px;
+            padding: 7px 10px;
+            font-size: 0.82rem;
+        }
+
+        .cov-pill {
+            font-size: 0.72rem;
+            font-weight: 700;
+            padding: 2px 8px;
+            border-radius: 6px;
+        }
+        .cov-pill-uncovered { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }
+        .cov-pill-pending { background: #e0f2fe; color: #075985; border: 1px solid #bae6fd; }
+        .cov-pill-approved { background: #dcfce7; color: #166534; border: 1px solid #86efac; }
+
+        .btn-swap-link {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            background: var(--primary-color, #5a7d7c);
+            color: #ffffff;
+            text-decoration: none;
+            padding: 6px 12px;
+            border-radius: 6px;
+            font-size: 0.78rem;
+            font-weight: 600;
+            border: none;
+            cursor: pointer;
+        }
+        .btn-swap-link:hover {
+            background: var(--secondary-color, #4a6b69);
+            color: #ffffff;
+        }
+
+        .btn-refresh-cov {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            background: #ffffff;
+            color: #334155;
+            border: 1px solid #cbd5e1;
+            padding: 6px 10px;
+            border-radius: 6px;
+            font-size: 0.78rem;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        @media (max-width: 640px) {
+            .leave-dates-grid {
+                grid-template-columns: 1fr !important;
+            }
+        }
     </style>
 {% endblock %}
 
@@ -253,14 +348,38 @@
             </div>
 
             <div class="form-card">
-                <form method="post" enctype="multipart/form-data">
+                {% if form.errors %}
+                <div style="background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; padding: 12px 14px; border-radius: 8px; margin-bottom: 16px; font-size: 0.86rem;">
+                    <strong>Please fix the following before submitting:</strong>
+                    <ul style="margin: 6px 0 0 18px; padding: 0;">
+                        {% for field, errs in form.errors.items %}
+                            {% for err in errs %}
+                            <li>{% if field != '__all__' %}<strong>{{ field|title }}:</strong> {% endif %}{{ err }}</li>
+                            {% endfor %}
+                        {% endfor %}
+                    </ul>
+                </div>
+                {% endif %}
+
+                <div class="coverage-panel" style="margin-bottom: 18px; background: rgba(90, 125, 124, 0.06); border-color: rgba(90, 125, 124, 0.28);">
+                    <div class="coverage-header">
+                        <div style="font-size: 0.83rem; color: var(--text-main, #1e293b); line-height: 1.45;">
+                            <strong>Important:</strong> If you have scheduled classes on your leave dates, please arrange a <strong>Mutual Hour Swap</strong> before applying. This is not mandatory, but helps prevent uncovered classes and is shown to the HOD during approval.
+                        </div>
+                        <a href="{% url 'staffs:manage_hour_swaps' %}" target="_blank" rel="noopener" class="btn-swap-link">
+                            <i class="ri-swap-box-line"></i> Open Hour Swap
+                        </a>
+                    </div>
+                </div>
+
+                <form method="post" enctype="multipart/form-data" id="leaveApplyForm">
                     {% csrf_token %}
                     <div class="form-group">
                         <label class="form-label">Leave Type</label>
                         {{ form.leave_type }}
                     </div>
 
-                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
+                    <div class="leave-dates-grid" style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
                         <div class="form-group">
                             <label class="form-label">From Date</label>
                             {{ form.start_date }}
@@ -270,6 +389,9 @@
                             {{ form.end_date }}
                         </div>
                     </div>
+
+                    <!-- Dynamic Pre-Leave HR Swap / Class Coverage Panel -->
+                    <div id="coverageStatusPanel" class="coverage-panel" style="display: none;"></div>
 
                     <div class="form-group">
                         <label class="form-label">Reason</label>
@@ -284,6 +406,7 @@
                     <div style="text-align: right; margin-top: 20px;">
                         <button type="submit" class="action-btn">Submit Application</button>
                     </div>
+                </form>
             </div>
 
     <!-- SweetAlert2 -->
@@ -293,7 +416,9 @@
         document.addEventListener('DOMContentLoaded', function () {
             const inputs = document.querySelectorAll('input, select, textarea');
             inputs.forEach(input => {
-                input.classList.add('form-control');
+                if (input.type !== 'hidden' && input.type !== 'submit' && input.type !== 'button') {
+                    input.classList.add('form-control');
+                }
             });
 
             // Pass Django variables to JS
@@ -303,13 +428,20 @@
                 'Special': Number("{{ special_balance|default:0 }}")
             };
 
+            const coverageApiUrl = "{% url 'staffs:check_leave_coverage' %}";
+            const hourSwapBaseUrl = "{% url 'staffs:manage_hour_swaps' %}";
+
             // Document Upload Logic
             const leaveTypeSelect = document.querySelector('select[name="leave_type"]');
             const docField = document.querySelector('input[name="document"]');
             const docContainer = docField.closest('.form-group');
-            const form = document.querySelector('form');
+            const form = document.getElementById('leaveApplyForm');
             const startDateInput = document.querySelector('input[name="start_date"]');
             const endDateInput = document.querySelector('input[name="end_date"]');
+            const coveragePanel = document.getElementById('coverageStatusPanel');
+
+            let latestCoverage = null;
+            let bypassSwapConfirm = false;
 
             function toggleDocField() {
                 const type = leaveTypeSelect.value;
@@ -317,32 +449,149 @@
                     docContainer.style.display = 'block';
                 } else {
                     docContainer.style.display = 'none';
-                    docField.value = ''; // Reset file if hidden
+                    docField.value = '';
                 }
             }
 
-            // Helper: Calculate days between two dates (inclusive)
             function calculateDays(start, end) {
                 const s = new Date(start);
                 const e = new Date(end);
-                // Set to noon to avoid timezone issues
                 s.setHours(12, 0, 0, 0);
                 e.setHours(12, 0, 0, 0);
-
                 const diffTime = e - s;
                 if (diffTime < 0) return 0;
-                const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24)) + 1;
-                return diffDays;
+                return Math.ceil(diffTime / (1000 * 60 * 60 * 24)) + 1;
             }
 
-            // Initial check
+            function escapeHtml(str) {
+                return String(str || '')
+                    .replace(/&/g, '&amp;')
+                    .replace(/</g, '&lt;')
+                    .replace(/>/g, '&gt;')
+                    .replace(/"/g, '&quot;');
+            }
+
+            async function refreshLeaveCoverage() {
+                const startVal = startDateInput ? startDateInput.value : '';
+                const endVal = endDateInput ? endDateInput.value : '';
+
+                if (!startVal || !endVal || endVal < startVal) {
+                    latestCoverage = null;
+                    coveragePanel.style.display = 'none';
+                    coveragePanel.innerHTML = '';
+                    return;
+                }
+
+                try {
+                    const resp = await fetch(`${coverageApiUrl}?start_date=${encodeURIComponent(startVal)}&end_date=${encodeURIComponent(endVal)}`);
+                    if (!resp.ok) {
+                        latestCoverage = null;
+                        coveragePanel.style.display = 'none';
+                        return;
+                    }
+                    const data = await resp.json();
+                    latestCoverage = data;
+                    renderCoveragePanel(data);
+                } catch (err) {
+                    latestCoverage = null;
+                    coveragePanel.style.display = 'none';
+                }
+            }
+
+            function renderCoveragePanel(data) {
+                coveragePanel.classList.remove('has-warning', 'all-covered');
+                coveragePanel.style.display = 'block';
+
+                if (!data || data.total_classes === 0) {
+                    coveragePanel.classList.add('all-covered');
+                    coveragePanel.innerHTML = `
+                        <div class="coverage-header">
+                            <div style="font-size: 0.84rem; color: #065f46; font-weight: 600;">
+                                <i class="ri-checkbox-circle-line"></i> No scheduled classes found during the selected leave dates.
+                            </div>
+                        </div>
+                    `;
+                    return;
+                }
+
+                const swapDate = data.first_uncovered_date || startDateInput.value;
+                const swapHref = `${hourSwapBaseUrl}?date=${encodeURIComponent(swapDate)}`;
+
+                let headerHtml = '';
+                if (data.uncovered_count > 0) {
+                    coveragePanel.classList.add('has-warning');
+                    headerHtml = `
+                        <div class="coverage-header">
+                            <div>
+                                <div style="font-size: 0.88rem; font-weight: 700; color: #92400e;">
+                                    <i class="ri-alert-line"></i> ${data.uncovered_count} of ${data.total_classes} Scheduled Class(es) Have No HR Swap Yet
+                                </div>
+                                <div style="font-size: 0.78rem; color: #78350f; margin-top: 2px;">
+                                    Recommended (not mandatory): Make an HR swap before submitting your leave application.
+                                </div>
+                            </div>
+                            <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                                <button type="button" class="btn-refresh-cov" onclick="window.__refreshLeaveCoverage && window.__refreshLeaveCoverage()">
+                                    <i class="ri-refresh-line"></i> Refresh
+                                </button>
+                                <a href="${swapHref}" target="_blank" rel="noopener" class="btn-swap-link">
+                                    <i class="ri-swap-box-line"></i> Make HR Swap First
+                                </a>
+                            </div>
+                        </div>
+                    `;
+                } else {
+                    coveragePanel.classList.add('all-covered');
+                    headerHtml = `
+                        <div class="coverage-header">
+                            <div>
+                                <div style="font-size: 0.88rem; font-weight: 700; color: #065f46;">
+                                    <i class="ri-checkbox-circle-line"></i> All ${data.total_classes} Scheduled Class(es) Have HR Swap / Alternate Arranged
+                                </div>
+                                <div style="font-size: 0.78rem; color: #047857; margin-top: 2px;">
+                                    Approved: ${data.covered_count} &bull; Pending Approval: ${data.pending_count}
+                                </div>
+                            </div>
+                            <button type="button" class="btn-refresh-cov" onclick="window.__refreshLeaveCoverage && window.__refreshLeaveCoverage()">
+                                <i class="ri-refresh-line"></i> Refresh
+                            </button>
+                        </div>
+                    `;
+                }
+
+                const slotsHtml = (data.slots || []).map(slot => {
+                    let pillClass = 'cov-pill-uncovered';
+                    if (slot.status === 'swap_approved' || slot.status === 'sub_approved') {
+                        pillClass = 'cov-pill-approved';
+                    } else if (slot.status === 'swap_pending' || slot.status === 'sub_pending') {
+                        pillClass = 'cov-pill-pending';
+                    }
+                    return `
+                        <div class="coverage-slot-row">
+                            <div>
+                                <strong>${escapeHtml(slot.date_display)} (${escapeHtml(slot.day)})</strong> &bull;
+                                P${escapeHtml(slot.period)} &bull; ${escapeHtml(slot.subject_code)} (Sem ${escapeHtml(slot.semester)})
+                            </div>
+                            <span class="cov-pill ${pillClass}">${escapeHtml(slot.label)}</span>
+                        </div>
+                    `;
+                }).join('');
+
+                coveragePanel.innerHTML = `${headerHtml}<div class="coverage-slot-list">${slotsHtml}</div>`;
+            }
+
+            window.__refreshLeaveCoverage = refreshLeaveCoverage;
+
             if (leaveTypeSelect) {
                 toggleDocField();
                 leaveTypeSelect.addEventListener('change', toggleDocField);
             }
+            if (startDateInput) startDateInput.addEventListener('change', refreshLeaveCoverage);
+            if (endDateInput) endDateInput.addEventListener('change', refreshLeaveCoverage);
+            refreshLeaveCoverage();
 
             // Form Submit Validation
-            form.addEventListener('submit', function (e) {
+            form.addEventListener('submit', async function (e) {
                 const type = leaveTypeSelect.value;
 
                 // 1. Document Validation
@@ -354,7 +603,7 @@
                         text: `Please upload the required supporting document for ${type} leave.`,
                         confirmButtonColor: '#5a7d7c'
                     });
-                    return; // Stop further validation
+                    return;
                 }
 
                 // 2. Balance Validation
@@ -374,6 +623,46 @@
                                 html: `You requested <b>${days} days</b>, but you only have <b>${balance} days</b> remaining for ${type}.`,
                                 confirmButtonColor: '#dc3545'
                             });
+                            return;
+                        }
+                    }
+                }
+
+                // 3. Soft HR Swap Reminder (not mandatory, but important)
+                if (!bypassSwapConfirm) {
+                    const startVal = startDateInput ? startDateInput.value : '';
+                    const endVal = endDateInput ? endDateInput.value : '';
+                    if (startVal && endVal && endVal >= startVal) {
+                        e.preventDefault();
+                        if (!latestCoverage) {
+                            await refreshLeaveCoverage();
+                        }
+                        if (latestCoverage && latestCoverage.uncovered_count > 0) {
+                            const swapDate = latestCoverage.first_uncovered_date || startVal;
+                            const swapHref = `${hourSwapBaseUrl}?date=${encodeURIComponent(swapDate)}`;
+                            Swal.fire({
+                                icon: 'warning',
+                                title: 'Hour Swap Recommended Before Leave',
+                                html: `You have <b>${latestCoverage.uncovered_count}</b> scheduled class(es) during these dates without an HR swap.<br><br>Making an HR swap before applying is important so classes are covered, though it is not mandatory.`,
+                                showDenyButton: true,
+                                showCancelButton: true,
+                                confirmButtonText: 'Make HR Swap First',
+                                denyButtonText: 'Submit Leave Anyway',
+                                cancelButtonText: 'Cancel',
+                                confirmButtonColor: '#5a7d7c',
+                                denyButtonColor: '#64748b'
+                            }).then((result) => {
+                                if (result.isConfirmed) {
+                                    window.open(swapHref, '_blank', 'noopener');
+                                } else if (result.isDenied) {
+                                    bypassSwapConfirm = true;
+                                    form.submit();
+                                }
+                            });
+                            return;
+                        } else {
+                            bypassSwapConfirm = true;
+                            form.submit();
                         }
                     }
                 }

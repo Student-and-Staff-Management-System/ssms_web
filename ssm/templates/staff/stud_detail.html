@@ -643,11 +643,14 @@
                 <!-- Sports House -->
                 <div class="info-item" style="margin-top: 15px;">
                     <span class="info-label">Sports House (Current Academic Year)</span>
-                    <span class="info-value" style="font-weight: 600; font-size: 1.1em; color: var(--text-primary);">
+                    <span class="info-value" style="font-weight: 600; font-size: 1.1em; color: var(--text-primary); display: inline-flex; align-items: center; gap: 8px;">
+                        {% if sports_team_obj and sports_team_obj.logo %}
+                            <img src="{{ sports_team_obj.logo.url }}" alt="{{ sports_team_obj.name }} Logo" width="28" height="28" style="width: 28px; height: 28px; object-fit: contain; border-radius: 6px; border: 1px solid var(--border, #e2e8f0); background: #ffffff; padding: 2px;">
+                        {% endif %}
                         {% if sports_allocation %}
-                            🏆 {{ sports_allocation.get_sports_team_display }} <span style="font-size: 0.8em; color: var(--text-secondary); font-weight: 400;">({{ sports_allocation.academic_year }})</span>
+                            {{ sports_allocation.get_sports_team_display }} <span style="font-size: 0.8em; color: var(--text-secondary); font-weight: 400;">({{ sports_allocation.academic_year }})</span>
                         {% elif student.sports_team %}
-                            🏆 {{ student.get_sports_team_display }}
+                            {{ student.get_sports_team_display }}
                         {% else %}
                             <span style="color: var(--text-secondary); font-style: italic; font-weight: 400;">Not Assigned</span>
                         {% endif %}
@@ -1014,6 +1017,41 @@
             </div>
             {% else %}
             <p style="color: var(--text-secondary);">No other details available.</p>
+            {% endif %}
+        </section>
+
+        <!-- NPTEL Certificates -->
+        <section class="section-card">
+            <div class="section-title">NPTEL Certificates ({{ nptel_certificates.count }})</div>
+            {% if nptel_certificates %}
+            <div style="overflow-x: auto;">
+                <table style="width: 100%; border-collapse: collapse; font-size: 0.92rem;">
+                    <thead>
+                        <tr style="border-bottom: 1px solid var(--border-color, #e2e8f0); text-align: left; color: var(--text-secondary);">
+                            <th style="padding: 10px 8px;">Course / Certificate Name</th>
+                            <th style="padding: 10px 8px;">Score / Mark (%)</th>
+                            <th style="padding: 10px 8px;">Certificate File</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for cert in nptel_certificates %}
+                        <tr style="border-bottom: 1px solid var(--border-color, #e2e8f0);">
+                            <td style="padding: 10px 8px; font-weight: 600;">{{ cert.course_name }}</td>
+                            <td style="padding: 10px 8px;">{{ cert.mark }}%</td>
+                            <td style="padding: 10px 8px;">
+                                {% if cert.certificate_file %}
+                                <a href="{{ cert.certificate_file.url }}" target="_blank" rel="noopener noreferrer" style="color: var(--primary, #5a7d7c); font-weight: 600; text-decoration: none;">View Certificate</a>
+                                {% else %}
+                                —
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <p style="color: var(--text-secondary); margin: 0;">No NPTEL certificates uploaded.</p>
             {% endif %}
         </section>
 

@@ -176,8 +176,20 @@
             style="background: white; padding: 15px 20px; border-radius: 12px; margin-bottom: 20px; text-align: center; font-weight: 500; color: var(--primary-color);">
             Showing timetable for Semester {{ student.current_semester }}
             {% if student.lab_batch %} &nbsp;·&nbsp; Lab Batch: <strong>{{ student.lab_batch }}</strong>{% endif %}
+            {% if effective_from_date and effective_to_date %}
+                &nbsp;·&nbsp; Effective: <strong>{{ effective_from_date|date:"d-M-Y" }}</strong> to <strong>{{ effective_to_date|date:"d-M-Y" }}</strong>
+            {% endif %}
         </div>
 
+        {% if semester_disabled %}
+        <div style="background: #fef2f2; border: 1px solid #fca5a5; color: #991b1b; padding: 36px 24px; border-radius: 12px; text-align: center; box-shadow: var(--shadow);">
+            <div style="font-size: 2rem; margin-bottom: 10px;">⛔</div>
+            <h2 style="margin: 0 0 8px 0; font-size: 1.15rem; color: #991b1b;">Timetable Unavailable</h2>
+            <p style="margin: 0; font-size: 0.92rem; color: #7f1d1d;">
+                The timetable for <strong>Semester {{ student.current_semester }}</strong> is currently disabled by the department.
+            </p>
+        </div>
+        {% else %}
         <!-- Timetable -->
         <div class="timetable-container">
             <table>
@@ -239,6 +251,7 @@
                 </tbody>
             </table>
         </div>
+        {% endif %}
     </div>
 </body>
 

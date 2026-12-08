@@ -858,26 +858,41 @@
                 <div class="admin-table-card" style="padding: 20px;">
                     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
                         <h3 style="margin: 0; font-size: 1.1rem; color: var(--admin-text);">Semester {{ item.semester }}</h3>
-                        {% if item.is_published %}
-                            <span class="role-badge badge-emerald">Published</span>
-                        {% else %}
-                            <span class="role-badge badge-danger">Draft</span>
-                        {% endif %}
+                        <div style="display: flex; gap: 6px; align-items: center;">
+                            {% if not item.is_enabled %}
+                                <span class="role-badge badge-danger">Disabled</span>
+                            {% endif %}
+                            {% if item.is_published %}
+                                <span class="role-badge badge-emerald">Published</span>
+                            {% else %}
+                                <span class="role-badge badge-danger">Draft</span>
+                            {% endif %}
+                        </div>
                     </div>
                     <p style="font-size: 0.85rem; color: var(--admin-text-muted); margin: 0 0 16px 0;">Total Slots Configured: {{ item.entry_count }}</p>
                     
-                    <form method="POST" style="display: flex; gap: 8px;">
-                        {% csrf_token %}
-                        <input type="hidden" name="admin_action" value="publish_timetable">
-                        <input type="hidden" name="semester" value="{{ item.semester }}">
-                        
-                        <button type="submit" class="btn-admin-primary" style="flex: 1; text-align: center; justify-content: center; font-size: 0.8rem;">
-                            {% if item.is_published %}Unpublish{% else %}Publish{% endif %}
-                        </button>
-                        <a href="{% url 'staffs:edit_timetable' item.semester %}" class="btn-admin-primary" style="background: #0f172a; padding: 6px 12px; font-size: 0.8rem;">
-                            Edit
-                        </a>
-                    </form>
+                    <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                        <form method="POST" style="display: flex; flex: 1; gap: 8px;">
+                            {% csrf_token %}
+                            <input type="hidden" name="admin_action" value="publish_timetable">
+                            <input type="hidden" name="semester" value="{{ item.semester }}">
+                            
+                            <button type="submit" class="btn-admin-primary" style="flex: 1; text-align: center; justify-content: center; font-size: 0.8rem;">
+                                {% if item.is_published %}Unpublish{% else %}Publish{% endif %}
+                            </button>
+                            <a href="{% url 'staffs:edit_timetable' item.semester %}" class="btn-admin-primary" style="background: #0f172a; padding: 6px 12px; font-size: 0.8rem;">
+                                Edit
+                            </a>
+                        </form>
+                        <form method="POST" style="display: inline;">
+                            {% csrf_token %}
+                            <input type="hidden" name="admin_action" value="toggle_semester_status">
+                            <input type="hidden" name="semester" value="{{ item.semester }}">
+                            <button type="submit" class="btn-admin-primary" style="background: {% if item.is_enabled %}#475569{% else %}#16a34a{% endif %}; padding: 6px 12px; font-size: 0.8rem;">
+                                {% if item.is_enabled %}Disable{% else %}Enable{% endif %}
+                            </button>
+                        </form>
+                    </div>
                 </div>
                 {% endfor %}
             </div>

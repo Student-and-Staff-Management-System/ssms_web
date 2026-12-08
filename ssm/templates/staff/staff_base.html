@@ -668,6 +668,7 @@
         }
 
         .notif-icon-col.type-hour_swap { background: #f3e8ff; color: #7e22ce; }
+        .notif-icon-col.type-permanent_swap { background: rgba(90, 125, 124, 0.16); color: var(--primary-dark, #4a6b69); }
         .notif-icon-col.type-substitution { background: #e0f2fe; color: #0369a1; }
         .notif-icon-col.type-leave { background: #fef3c7; color: #b45309; }
         .notif-icon-col.type-bonafide { background: #dcfce7; color: #15803d; }
@@ -686,6 +687,7 @@
         }
 
         .notif-type-tag.tag-hour_swap { background: #f3e8ff; color: #7e22ce; }
+        .notif-type-tag.tag-permanent_swap { background: rgba(90, 125, 124, 0.16); color: var(--primary-dark, #4a6b69); }
         .notif-type-tag.tag-substitution { background: #e0f2fe; color: #0369a1; }
         .notif-type-tag.tag-leave { background: #fef3c7; color: #b45309; }
         .notif-type-tag.tag-bonafide { background: #dcfce7; color: #15803d; }
@@ -1384,6 +1386,7 @@
                                 <a href="{% url 'staffs:mark_notification_read' n.id %}" class="notif-item-link {% if not n.is_read %}unread-notif{% endif %}" data-type="{{ n.notification_type }}">
                                     <div class="notif-icon-col type-{{ n.notification_type }}">
                                         {% if n.notification_type == 'hour_swap' %}<i class="ri-swap-box-line"></i>
+                                        {% elif n.notification_type == 'permanent_swap' %}<i class="ri-repeat-2-line"></i>
                                         {% elif n.notification_type == 'substitution' %}<i class="ri-user-shared-line"></i>
                                         {% elif n.notification_type == 'leave' %}<i class="ri-send-plane-line"></i>
                                         {% elif n.notification_type == 'bonafide' %}<i class="ri-award-line"></i>
@@ -1400,6 +1403,7 @@
                                         <div style="display: flex; align-items: center; justify-content: space-between; margin-top: 6px;">
                                             <span class="notif-type-tag tag-{{ n.notification_type }}">
                                                 {% if n.notification_type == 'hour_swap' %}Mutual Hour Swap
+                                                {% elif n.notification_type == 'permanent_swap' %}Permanent TT Swap
                                                 {% elif n.notification_type == 'substitution' %}Class Substitution
                                                 {% elif n.notification_type == 'leave' %}Leave Request
                                                 {% elif n.notification_type == 'bonafide' %}Bonafide Certificate
@@ -1531,6 +1535,9 @@
                 </a>
                 <a href="{% url 'staffs:overall_attendance_calendar' %}" class="mega-item">
                     <span class="icon-badge"><i class="ri-calendar-check-line"></i></span> <span class="title">Attendance Calendar</span>
+                </a>
+                <a href="{% url 'staffs:historical_attendance' %}" class="mega-item">
+                    <span class="icon-badge"><i class="ri-history-line"></i></span> <span class="title">Historical Attendance</span>
                 </a>
                 <a href="{% url 'staffs:staff_apply_leave' %}" class="mega-item">
                     <span class="icon-badge"><i class="ri-send-plane-line"></i></span> <span class="title">Apply for Leave</span>
@@ -1697,6 +1704,9 @@
                 <a href="{% url 'staffs:manage_semesters' %}" class="mega-item">
                     <span class="icon-badge"><i class="ri-stack-line"></i></span> <span class="title">Manage Semesters</span>
                 </a>
+                <a href="{% url 'staffs:historical_attendance' %}?scope=all" class="mega-item">
+                    <span class="icon-badge"><i class="ri-database-2-line"></i></span> <span class="title">Attendance Archive</span>
+                </a>
                 <a href="{% url 'staffs:hod_manage_labs' %}" class="mega-item">
                     <span class="icon-badge"><i class="ri-flask-line"></i></span> <span class="title">Lab & Class Mapping</span>
                 </a>
@@ -1707,7 +1717,7 @@
                     <span class="icon-badge"><i class="ri-calendar-todo-line"></i></span> <span class="title">Master Timetable Hub</span>
                 </a>
                 <a href="{% url 'staffs:academic_calendar_console' %}" class="mega-item">
-                    <span class="icon-badge"><i class="ri-umbrella-line"></i></span> <span class="title">Holiday & Day Order Manager</span>
+                    <span class="icon-badge"><i class="ri-calendar-2-line"></i></span> <span class="title">Academic Calendar</span>
                 </a>
                 <a href="{% url 'staffs:generate_staff' %}" class="mega-item">
                     <span class="icon-badge"><i class="ri-user-settings-line"></i></span> <span class="title">Department Roles & Credentials</span>
@@ -2041,7 +2051,7 @@
                 } else if (filterType === 'unread') {
                     item.style.display = isUnread ? 'flex' : 'none';
                 } else if (filterType === 'academic') {
-                    item.style.display = (type === 'hour_swap' || type === 'substitution') ? 'flex' : 'none';
+                    item.style.display = (type === 'hour_swap' || type === 'permanent_swap' || type === 'substitution') ? 'flex' : 'none';
                 } else if (filterType === 'admin') {
                     item.style.display = (type === 'leave' || type === 'bonafide' || type === 'document' || type === 'portfolio') ? 'flex' : 'none';
                 }

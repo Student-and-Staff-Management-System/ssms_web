@@ -382,6 +382,139 @@
     .badge-pending { background: #fef3c7; color: #b45309; }
     .badge-approved { background: #dcfce7; color: #15803d; }
     .badge-rejected { background: #fee2e2; color: #b91c1c; }
+    .badge-cancelled { background: #f1f5f9; color: #475569; }
+
+    .badge-type-temp {
+        background: #f1f5f9;
+        color: #334155;
+        border: 1px solid #cbd5e1;
+        padding: 2px 8px;
+        border-radius: 6px;
+        font-size: 0.72rem;
+        font-weight: 600;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+    }
+
+    .badge-type-perm {
+        background: rgba(90, 125, 124, 0.14);
+        color: var(--primary-dark, #405e5c);
+        border: 1px solid rgba(90, 125, 124, 0.35);
+        padding: 2px 8px;
+        border-radius: 6px;
+        font-size: 0.72rem;
+        font-weight: 700;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+    }
+
+    body.dark-theme .badge-type-temp {
+        background: #1f2937;
+        color: #cbd5e1;
+        border-color: #334155;
+    }
+
+    body.dark-theme .badge-type-perm {
+        background: rgba(111, 146, 144, 0.16);
+        color: #9dc0be;
+        border-color: rgba(111, 146, 144, 0.45);
+    }
+
+    /* Mode Switcher Tabs */
+    .swap-mode-tabs {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+        background: var(--bg-body, #f8fafc);
+        border: 1px solid var(--border, #e2e8f0);
+        padding: 5px;
+        border-radius: 8px;
+        margin-bottom: 16px;
+    }
+
+    body.dark-theme .swap-mode-tabs {
+        background: #0f1520;
+        border-color: #263244;
+    }
+
+    .swap-mode-tab {
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--text-muted, #64748b);
+        font-family: inherit;
+        font-size: 0.85rem;
+        font-weight: 600;
+        padding: 9px 12px;
+        border-radius: 6px;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+    }
+
+    .swap-mode-tab:hover {
+        color: var(--text-main, #0f172a);
+    }
+
+    .swap-mode-tab.active {
+        background: var(--surface, #ffffff);
+        color: var(--primary-dark, #4a6b69);
+        border-color: var(--border, #cbd5e1);
+    }
+
+    body.dark-theme .swap-mode-tab.active {
+        background: #172033;
+        color: #9dc0be;
+        border-color: #334155;
+    }
+
+    @media (max-width: 640px) {
+        .portal-main-body {
+            padding: 12px !important;
+        }
+        .swap-mode-tabs {
+            grid-template-columns: 1fr;
+        }
+    }
+
+    .perm-info-banner {
+        background: rgba(90, 125, 124, 0.08);
+        border: 1px solid rgba(90, 125, 124, 0.28);
+        border-radius: 6px;
+        padding: 10px 14px;
+        margin-bottom: 14px;
+        font-size: 0.8rem;
+        color: var(--text-main, #1e293b);
+        display: flex;
+        align-items: flex-start;
+        gap: 9px;
+        line-height: 1.45;
+    }
+
+    body.dark-theme .perm-info-banner {
+        background: rgba(111, 146, 144, 0.12);
+        border-color: rgba(111, 146, 144, 0.35);
+        color: #e2e8f0;
+    }
+
+    .swap-alert {
+        padding: 11px 16px;
+        border-radius: 8px;
+        font-size: 0.86rem;
+        font-weight: 500;
+        margin-bottom: 16px;
+        border: 1px solid;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+    .swap-alert-success { background: #ecfdf5; color: #065f46; border-color: #a7f3d0; }
+    .swap-alert-error { background: #fef2f2; color: #991b1b; border-color: #fecaca; }
+    .swap-alert-info { background: #eff6ff; color: #1e40af; border-color: #bfdbfe; }
 
     /* Wide History Table (100% full width) */
     .swap-history-table {
@@ -411,11 +544,20 @@
 {% block content %}
 <div class="swap-container">
 
+    {% if messages %}
+        {% for message in messages %}
+        <div class="swap-alert {% if message.tags == 'error' %}swap-alert-error{% elif message.tags == 'success' %}swap-alert-success{% else %}swap-alert-info{% endif %}">
+            <i class="{% if message.tags == 'error' %}ri-error-warning-line{% elif message.tags == 'success' %}ri-checkbox-circle-line{% else %}ri-information-line{% endif %}"></i>
+            <span>{{ message }}</span>
+        </div>
+        {% endfor %}
+    {% endif %}
+
     <!-- Header Banner (#5a7d7c Site Theme) -->
     <div class="swap-header">
         <div>
-            <h1 class="swap-title"><i class="ri-swap-box-line"></i> Mutual Hour (HR) Swapping</h1>
-            <p class="swap-subtitle">Propose mutual class period swaps across days & dates with department faculty</p>
+            <h1 class="swap-title"><i class="ri-swap-box-line"></i> Mutual Hour (HR) &amp; Permanent Swapping</h1>
+            <p class="swap-subtitle">Propose single-date mutual swaps or permanent weekly timetable swaps with department faculty</p>
         </div>
         <div class="header-actions">
             <a href="{% url 'staffs:incoming_hour_swaps' %}" class="btn-header-action">
@@ -430,8 +572,8 @@
         </div>
     </div>
 
-    <!-- Date Selection Ribbon -->
-    <div class="date-filter-bar">
+    <!-- Date Selection Ribbon (shown in Temporary mode) -->
+    <div class="date-filter-bar" id="dateFilterRibbon" {% if initial_mode == 'permanent' %}style="display: none;"{% endif %}>
         <form method="GET" class="date-form">
             <label class="form-label" style="margin: 0; font-size: 0.88rem; color: var(--text-main);">View My Schedule Date:</label>
             <input type="date" name="date" class="date-input" value="{{ selected_date|date:'Y-m-d' }}" onchange="this.form.submit()">
@@ -449,10 +591,23 @@
         <div class="swap-card" style="margin-bottom: 0;">
             <div class="card-title-row">
                 <div class="card-title-icon"><i class="ri-swap-box-line"></i></div>
-                <div>Propose Mutual Hour Swap</div>
+                <div id="proposeCardHeading">
+                    {% if initial_mode == 'permanent' %}Propose Permanent Weekly Timetable Swap{% else %}Propose Mutual Hour Swap{% endif %}
+                </div>
             </div>
 
-            <form method="POST" id="swapRequestForm">
+            <!-- Swap Mode Switcher -->
+            <div class="swap-mode-tabs" role="tablist" aria-label="Swap type">
+                <button type="button" class="swap-mode-tab {% if initial_mode != 'permanent' %}active{% endif %}" id="tabBtnTemporary" onclick="switchSwapMode('temporary')">
+                    <i class="ri-calendar-event-line"></i> Mutual Hour Swap (Single Date)
+                </button>
+                <button type="button" class="swap-mode-tab {% if initial_mode == 'permanent' %}active{% endif %}" id="tabBtnPermanent" onclick="switchSwapMode('permanent')">
+                    <i class="ri-repeat-2-line"></i> Permanent Swap (Weekly TT)
+                </button>
+            </div>
+
+            <!-- FORM 1: TEMPORARY MUTUAL HOUR SWAP -->
+            <form method="POST" id="swapRequestForm" {% if initial_mode == 'permanent' %}style="display: none;"{% endif %}>
                 {% csrf_token %}
                 <input type="hidden" name="action" value="request_hour_swap">
 
@@ -461,7 +616,7 @@
                     <!-- STEP 1: My Class to Give Up -->
                     <div class="step-box">
                         <div class="step-box-title">
-                            <i class="ri-user-user-line"></i> Step 1: My Class Period to Give Up
+                            <i class="ri-user-line"></i> Step 1: My Class Period to Give Up
                         </div>
                         <div class="form-group">
                             <label class="form-label">My Class Date:</label>
@@ -548,6 +703,129 @@
                     </button>
                 </div>
             </form>
+
+            <!-- FORM 2: PERMANENT TIMETABLE SWAP -->
+            <form method="POST" id="permanentSwapForm" {% if initial_mode != 'permanent' %}style="display: none;"{% endif %}>
+                {% csrf_token %}
+                <input type="hidden" name="action" value="request_permanent_swap">
+
+                <div class="perm-info-banner">
+                    <i class="ri-information-line" style="font-size: 1rem; color: var(--primary, #5a7d7c); flex-shrink: 0; margin-top: 1px;"></i>
+                    <div>
+                        <strong>Permanent Weekly Swap:</strong> Both periods must belong to the same semester and batch. Once accepted by your partner faculty, the Master Timetable, both Staff Timetables, Student Timetable, and Today's Schedule update immediately, and the Timetable Incharge is notified.
+                    </div>
+                </div>
+
+                <div class="steps-form-grid">
+                    <!-- STEP 1: My Weekly Slot -->
+                    <div class="step-box">
+                        <div class="step-box-title">
+                            <i class="ri-calendar-2-line"></i> Step 1: My Weekly Class Slot
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" for="perm_my_day_filter">Filter by Day:</label>
+                            <select id="perm_my_day_filter" class="form-select" onchange="filterMyWeeklySlots()">
+                                <option value="ALL">All Weekdays (Mon–Fri)</option>
+                                <option value="Monday">Monday</option>
+                                <option value="Tuesday">Tuesday</option>
+                                <option value="Wednesday">Wednesday</option>
+                                <option value="Thursday">Thursday</option>
+                                <option value="Friday">Friday</option>
+                            </select>
+                        </div>
+                        <div class="form-group" style="margin-bottom: 0;">
+                            <label class="form-label" for="perm_req_tt_id">Select My Weekly Hour:</label>
+                            <select name="requester_timetable_id" id="perm_req_tt_id" class="form-select" required onchange="onPermReqSlotChange()">
+                                <option value="">-- Choose My Weekly Slot --</option>
+                                {% for tt in my_weekly_timetable %}
+                                    {% if tt.subject %}
+                                    <option value="{{ tt.id }}"
+                                            data-day="{{ tt.day }}"
+                                            data-period="{{ tt.period }}"
+                                            data-semester="{{ tt.semester }}"
+                                            data-batch="{{ tt.batch }}"
+                                            data-ay="{{ tt.academic_year }}"
+                                            data-subject="{{ tt.subject.code }} - {{ tt.subject.name }}"
+                                            data-subject-code="{{ tt.subject.code }}">
+                                        {{ tt.day|slice:":3" }} P{{ tt.period }} • Sem {{ tt.semester }} • {{ tt.subject.code }}{% if tt.batch != 'All' %} ({{ tt.batch }}){% endif %}
+                                    </option>
+                                    {% endif %}
+                                {% empty %}
+                                    <option value="" disabled>No weekly classes assigned in timetable</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                    </div>
+
+                    <!-- STEP 2: Partner Faculty -->
+                    <div class="step-box">
+                        <div class="step-box-title">
+                            <i class="ri-user-shared-line"></i> Step 2: Faculty Member to Swap With
+                        </div>
+                        <div class="form-group" style="margin-bottom: 0;">
+                            <label class="form-label" for="perm_target_staff_id">Choose Faculty Member:</label>
+                            <select name="target_staff_id" id="perm_target_staff_id" class="form-select" required onchange="updatePermTargetSlots()">
+                                <option value="">-- Select Faculty Member --</option>
+                                {% for st in other_staff %}
+                                    <option value="{{ st.staff_id }}">{{ st.salutation }} {{ st.name }} ({{ st.designation|default:"Faculty" }})</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                    </div>
+
+                    <!-- STEP 3: Partner Weekly Slot -->
+                    <div class="step-box">
+                        <div class="step-box-title">
+                            <i class="ri-time-line"></i> Step 3: Partner's Weekly Slot
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" for="perm_target_day_filter">Filter Partner Day:</label>
+                            <select id="perm_target_day_filter" class="form-select" onchange="updatePermTargetSlots()">
+                                <option value="ALL">All Weekdays (Mon–Fri)</option>
+                                <option value="Monday">Monday</option>
+                                <option value="Tuesday">Tuesday</option>
+                                <option value="Wednesday">Wednesday</option>
+                                <option value="Thursday">Thursday</option>
+                                <option value="Friday">Friday</option>
+                            </select>
+                        </div>
+                        <div class="form-group" style="margin-bottom: 0;">
+                            <label class="form-label" for="perm_target_tt_id">Select Partner's Weekly Hour:</label>
+                            <select name="target_timetable_id" id="perm_target_tt_id" class="form-select" required onchange="updatePermPreview()">
+                                <option value="">-- Select Faculty First --</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Live Permanent Swap Preview -->
+                <div class="swap-preview-box" id="permPreviewBox" style="display: none;">
+                    <div class="preview-col">
+                        <div class="preview-label">Your New Weekly Slot</div>
+                        <div class="preview-val" id="permPrevMyNewVal">--</div>
+                        <div class="preview-date" id="permPrevMyNewSub">--</div>
+                        <div style="font-size: 0.74rem; color: var(--text-muted);" id="permPrevMyOld">--</div>
+                    </div>
+                    <div class="swap-arrow-icon">
+                        <i class="ri-arrow-left-right-line"></i>
+                    </div>
+                    <div class="preview-col">
+                        <div class="preview-label">Partner's New Weekly Slot</div>
+                        <div class="preview-val" id="permPrevPartnerNewVal">--</div>
+                        <div class="preview-date" id="permPrevPartnerNewSub">--</div>
+                        <div style="font-size: 0.74rem; color: var(--text-muted);" id="permPrevPartnerOld">--</div>
+                    </div>
+                </div>
+
+                <div class="form-footer-row">
+                    <div style="flex: 1; min-width: 220px;">
+                        <input type="text" name="reason" class="form-control" placeholder="Reason for permanent swap (e.g. Long travel distance on Monday mornings)">
+                    </div>
+                    <button type="submit" class="btn-submit-swap">
+                        <i class="ri-repeat-2-line"></i> Submit Permanent Swap Request
+                    </button>
+                </div>
+            </form>
         </div>
 
         <!-- RIGHT COLUMN: Side-by-side My Schedule & Swaps Sent -->
@@ -557,67 +835,126 @@
             <div class="swap-card" style="margin-bottom: 0; flex: 1;">
                 <div class="card-title-row">
                     <div class="card-title-icon"><i class="ri-calendar-check-line"></i></div>
-                    <div>My Schedule on {{ day_name }}</div>
+                    <div id="scheduleCardHeading">
+                        {% if initial_mode == 'permanent' %}My Weekly Timetable Slots{% else %}My Schedule on {{ day_name }}{% endif %}
+                    </div>
                 </div>
 
-                {% if my_timetable %}
-                    {% for tt in my_timetable %}
-                    <div class="tt-item">
-                        <div>
-                            <span class="tt-period-badge">P{{ tt.period }}</span>
-                            <strong style="margin-left: 6px; font-size: 0.86rem; color: var(--text-main);">{% if tt.subject %}{{ tt.subject.name }}{% else %}Free Period{% endif %}</strong>
-                            {% if tt.subject %}<div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 1px;">{{ tt.subject.code }} • Sem {{ tt.semester }}</div>{% endif %}
+                <div id="dailyScheduleList" {% if initial_mode == 'permanent' %}style="display: none;"{% endif %}>
+                    {% if my_timetable %}
+                        {% for tt in my_timetable %}
+                        <div class="tt-item">
+                            <div>
+                                <span class="tt-period-badge">P{{ tt.period }}</span>
+                                <strong style="margin-left: 6px; font-size: 0.86rem; color: var(--text-main);">{% if tt.subject %}{{ tt.subject.name }}{% else %}Free Period{% endif %}</strong>
+                                {% if tt.subject %}<div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 1px;">{{ tt.subject.code }} • Sem {{ tt.semester }}</div>{% endif %}
+                            </div>
+                            <div>
+                                {% if tt.subject %}
+                                <span style="font-size: 0.75rem; font-weight: 600; color: var(--primary, #5a7d7c);">Scheduled</span>
+                                {% else %}
+                                <span style="font-size: 0.75rem; color: var(--text-muted);">Free</span>
+                                {% endif %}
+                            </div>
                         </div>
-                        <div>
-                            {% if tt.subject %}
-                            <span style="font-size: 0.75rem; font-weight: 600; color: var(--primary, #5a7d7c);">Scheduled</span>
-                            {% else %}
-                            <span style="font-size: 0.75rem; color: var(--text-muted);">Free</span>
-                            {% endif %}
+                        {% endfor %}
+                    {% else %}
+                        <p style="font-size: 0.85rem; color: var(--text-muted); text-align: center; padding: 12px 0;">No classes scheduled for {{ day_name }}.</p>
+                    {% endif %}
+                </div>
+
+                <div id="weeklyScheduleList" {% if initial_mode != 'permanent' %}style="display: none;"{% endif %}>
+                    {% if my_weekly_timetable %}
+                        <div style="max-height: 260px; overflow-y: auto; padding-right: 4px;">
+                        {% for tt in my_weekly_timetable %}
+                            <div class="tt-item">
+                                <div>
+                                    <span class="tt-period-badge">{{ tt.day|slice:":3" }} P{{ tt.period }}</span>
+                                    <strong style="margin-left: 6px; font-size: 0.85rem; color: var(--text-main);">{{ tt.subject.name }}</strong>
+                                    <div style="font-size: 0.74rem; color: var(--text-muted); margin-top: 1px;">{{ tt.subject.code }} • Sem {{ tt.semester }}{% if tt.batch != 'All' %} • Batch {{ tt.batch }}{% endif %}</div>
+                                </div>
+                                <span style="font-size: 0.73rem; font-weight: 600; color: var(--primary, #5a7d7c);">{{ tt.academic_year }}</span>
+                            </div>
+                        {% endfor %}
                         </div>
-                    </div>
-                    {% endfor %}
-                {% else %}
-                    <p style="font-size: 0.85rem; color: var(--text-muted); text-align: center; padding: 12px 0;">No classes scheduled for {{ day_name }}.</p>
-                {% endif %}
+                    {% else %}
+                        <p style="font-size: 0.85rem; color: var(--text-muted); text-align: center; padding: 12px 0;">No weekly classes assigned in the timetable.</p>
+                    {% endif %}
+                </div>
             </div>
 
             <!-- Swaps Sent Card -->
             <div class="swap-card" style="margin-bottom: 0; flex: 1;">
                 <div class="card-title-row">
                     <div class="card-title-icon"><i class="ri-send-plane-line"></i></div>
-                    <div>Swaps Sent for {{ selected_date|date:"d-M" }}</div>
+                    <div id="swapsSentHeading">
+                        {% if initial_mode == 'permanent' %}Permanent Swaps Sent{% else %}Swaps Sent for {{ selected_date|date:"d-M" }}{% endif %}
+                    </div>
                 </div>
 
-                {% if swaps_sent %}
-                    {% for sw in swaps_sent %}
-                    <div style="border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; background: var(--surface);">
-                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
-                            <span style="font-weight: 700; font-size: 0.85rem; color: var(--primary-dark, #4a6b69);">
-                                Swap with {{ sw.target_staff.name }}
-                            </span>
-                            <span class="badge-status badge-{{ sw.status|lower }}">{{ sw.status }}</span>
-                        </div>
-                        <div style="font-size: 0.78rem; color: var(--text-main);">
-                            <div><strong>Giving:</strong> P{{ sw.requester_period }} ({{ sw.requester_subject.code }}) on {{ sw.requester_date|date:"d-M" }}</div>
-                            <div><strong>Taking:</strong> P{{ sw.target_period }} ({{ sw.target_subject.code }}) on {{ sw.target_date|date:"d-M" }}</div>
-                        </div>
+                <div id="tempSwapsSentList" {% if initial_mode == 'permanent' %}style="display: none;"{% endif %}>
+                    {% if swaps_sent %}
+                        {% for sw in swaps_sent %}
+                        <div style="border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; background: var(--surface);">
+                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                                <span style="font-weight: 700; font-size: 0.85rem; color: var(--primary-dark, #4a6b69);">
+                                    Swap with {{ sw.target_staff.name }}
+                                </span>
+                                <span class="badge-status badge-{{ sw.status|lower }}">{{ sw.status }}</span>
+                            </div>
+                            <div style="font-size: 0.78rem; color: var(--text-main);">
+                                <div><strong>Giving:</strong> P{{ sw.requester_period }} ({{ sw.requester_subject.code }}) on {{ sw.requester_date|date:"d-M" }}</div>
+                                <div><strong>Taking:</strong> P{{ sw.target_period }} ({{ sw.target_subject.code }}) on {{ sw.target_date|date:"d-M" }}</div>
+                            </div>
 
-                        {% if sw.status == 'Pending' %}
-                        <form method="POST" style="margin-top: 6px;">
-                            {% csrf_token %}
-                            <input type="hidden" name="action" value="cancel_swap">
-                            <input type="hidden" name="swap_id" value="{{ sw.id }}">
-                            <button type="submit" style="background: #fee2e2; color: #b91c1c; border: 1px solid #fca5a5; padding: 2px 8px; border-radius: 5px; font-size: 0.72rem; font-weight: 600; cursor: pointer;">
-                                <i class="ri-close-circle-line"></i> Cancel Request
-                            </button>
-                        </form>
-                        {% endif %}
-                    </div>
-                    {% endfor %}
-                {% else %}
-                    <p style="font-size: 0.83rem; color: var(--text-muted); text-align: center; padding: 10px 0;">No hour swap requests sent for this date.</p>
-                {% endif %}
+                            {% if sw.status == 'Pending' %}
+                            <form method="POST" style="margin-top: 6px;">
+                                {% csrf_token %}
+                                <input type="hidden" name="action" value="cancel_swap">
+                                <input type="hidden" name="swap_id" value="{{ sw.id }}">
+                                <button type="submit" style="background: #fee2e2; color: #b91c1c; border: 1px solid #fca5a5; padding: 2px 8px; border-radius: 5px; font-size: 0.72rem; font-weight: 600; cursor: pointer;">
+                                    <i class="ri-close-circle-line"></i> Cancel Request
+                                </button>
+                            </form>
+                            {% endif %}
+                        </div>
+                        {% endfor %}
+                    {% else %}
+                        <p style="font-size: 0.83rem; color: var(--text-muted); text-align: center; padding: 10px 0;">No temporary hour swap requests sent for this date.</p>
+                    {% endif %}
+                </div>
+
+                <div id="permSwapsSentList" {% if initial_mode != 'permanent' %}style="display: none;"{% endif %}>
+                    {% if permanent_swaps_sent %}
+                        {% for sw in permanent_swaps_sent %}
+                        <div style="border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; background: var(--surface);">
+                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                                <span style="font-weight: 700; font-size: 0.85rem; color: var(--primary-dark, #4a6b69);">
+                                    {{ sw.target_staff.name }} • Sem {{ sw.semester }}
+                                </span>
+                                <span class="badge-status badge-{{ sw.status|lower }}">{{ sw.status }}</span>
+                            </div>
+                            <div style="font-size: 0.78rem; color: var(--text-main);">
+                                <div><strong>My Slot:</strong> {{ sw.requester_day }} P{{ sw.requester_period }} ({{ sw.requester_subject.code }})</div>
+                                <div><strong>Partner Slot:</strong> {{ sw.target_day }} P{{ sw.target_period }} ({{ sw.target_subject.code }})</div>
+                            </div>
+
+                            {% if sw.status == 'Pending' %}
+                            <form method="POST" style="margin-top: 6px;">
+                                {% csrf_token %}
+                                <input type="hidden" name="action" value="cancel_swap">
+                                <input type="hidden" name="swap_id" value="{{ sw.id }}">
+                                <button type="submit" style="background: #fee2e2; color: #b91c1c; border: 1px solid #fca5a5; padding: 2px 8px; border-radius: 5px; font-size: 0.72rem; font-weight: 600; cursor: pointer;">
+                                    <i class="ri-close-circle-line"></i> Cancel Request
+                                </button>
+                            </form>
+                            {% endif %}
+                        </div>
+                        {% endfor %}
+                    {% else %}
+                        <p style="font-size: 0.83rem; color: var(--text-muted); text-align: center; padding: 10px 0;">No permanent swap requests sent yet.</p>
+                    {% endif %}
+                </div>
             </div>
 
         </div>
@@ -628,16 +965,17 @@
     <div class="swap-card" style="margin-bottom: 0;">
         <div class="card-title-row">
             <div class="card-title-icon"><i class="ri-history-line"></i></div>
-            <div>Recent Swap History & Audit Records</div>
+            <div>Recent Swap History &amp; Audit Records</div>
         </div>
 
         <div style="overflow-x: auto;">
             <table class="swap-history-table">
                 <thead>
                     <tr>
+                        <th>Type</th>
                         <th>Swap Partner</th>
-                        <th>Offered Period & Date</th>
-                        <th>Exchange Period & Date</th>
+                        <th>Offered Period &amp; Schedule</th>
+                        <th>Exchange Period &amp; Schedule</th>
                         <th>Reason / Note</th>
                         <th>Status</th>
                         <th>Requested Date</th>
@@ -646,6 +984,13 @@
                 <tbody>
                     {% for h in swap_history %}
                     <tr>
+                        <td>
+                            {% if h.swap_type == 'permanent' %}
+                                <span class="badge-type-perm"><i class="ri-repeat-2-line"></i> Permanent</span>
+                            {% else %}
+                                <span class="badge-type-temp"><i class="ri-calendar-event-line"></i> Temporary</span>
+                            {% endif %}
+                        </td>
                         <td>
                             <strong>
                             {% if h.requester == staff %}
@@ -656,10 +1001,18 @@
                             </strong>
                         </td>
                         <td style="font-size: 0.82rem;">
-                            <strong>P{{ h.requester_period }}</strong> • {{ h.requester_subject.code }} ({{ h.requester_date|date:"d-M-Y" }})
+                            {% if h.swap_type == 'permanent' %}
+                                <strong>{{ h.requester_day }} P{{ h.requester_period }}</strong> • {{ h.requester_subject.code }} (Sem {{ h.semester }})
+                            {% else %}
+                                <strong>P{{ h.requester_period }}</strong> • {{ h.requester_subject.code }} ({{ h.requester_date|date:"d-M-Y" }})
+                            {% endif %}
                         </td>
                         <td style="font-size: 0.82rem;">
-                            <strong>P{{ h.target_period }}</strong> • {{ h.target_subject.code }} ({{ h.target_date|date:"d-M-Y" }})
+                            {% if h.swap_type == 'permanent' %}
+                                <strong>{{ h.target_day }} P{{ h.target_period }}</strong> • {{ h.target_subject.code }} (Sem {{ h.semester }})
+                            {% else %}
+                                <strong>P{{ h.target_period }}</strong> • {{ h.target_subject.code }} ({{ h.target_date|date:"d-M-Y" }})
+                            {% endif %}
                         </td>
                         <td style="font-size: 0.8rem; color: var(--text-muted);">
                             {{ h.reason|default:"--" }}
@@ -676,7 +1029,7 @@
                     </tr>
                     {% empty %}
                     <tr>
-                        <td colspan="6" style="text-align: center; color: var(--text-muted); padding: 18px;">No previous swap records found.</td>
+                        <td colspan="7" style="text-align: center; color: var(--text-muted); padding: 18px;">No previous swap records found.</td>
                     </tr>
                     {% endfor %}
                 </tbody>
@@ -689,6 +1042,32 @@
 <script>
     const staffWeeklySchedules = {{ staff_weekly_schedules_json|safe }};
     const dayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+    const weekdayOrder = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
+
+    function switchSwapMode(mode) {
+        const isPerm = (mode === 'permanent');
+        document.getElementById('tabBtnTemporary').classList.toggle('active', !isPerm);
+        document.getElementById('tabBtnPermanent').classList.toggle('active', isPerm);
+
+        document.getElementById('swapRequestForm').style.display = isPerm ? 'none' : 'block';
+        document.getElementById('permanentSwapForm').style.display = isPerm ? 'block' : 'none';
+        document.getElementById('dateFilterRibbon').style.display = isPerm ? 'none' : 'flex';
+
+        document.getElementById('proposeCardHeading').textContent = isPerm
+            ? 'Propose Permanent Weekly Timetable Swap'
+            : 'Propose Mutual Hour Swap';
+        document.getElementById('scheduleCardHeading').textContent = isPerm
+            ? 'My Weekly Timetable Slots'
+            : 'My Schedule on {{ day_name }}';
+        document.getElementById('swapsSentHeading').textContent = isPerm
+            ? 'Permanent Swaps Sent'
+            : 'Swaps Sent for {{ selected_date|date:"d-M" }}';
+
+        document.getElementById('dailyScheduleList').style.display = isPerm ? 'none' : 'block';
+        document.getElementById('weeklyScheduleList').style.display = isPerm ? 'block' : 'none';
+        document.getElementById('tempSwapsSentList').style.display = isPerm ? 'none' : 'block';
+        document.getElementById('permSwapsSentList').style.display = isPerm ? 'block' : 'none';
+    }
 
     function getDayNameFromDate(dateStr) {
         if (!dateStr) return "";
@@ -767,8 +1146,144 @@
         }
     }
 
+    function filterMyWeeklySlots() {
+        const dayFilter = document.getElementById('perm_my_day_filter').value;
+        const slotSelect = document.getElementById('perm_req_tt_id');
+        Array.from(slotSelect.options).forEach(opt => {
+            if (!opt.value) return;
+            const optDay = opt.getAttribute('data-day');
+            const visible = (dayFilter === 'ALL' || optDay === dayFilter);
+            opt.hidden = !visible;
+            opt.disabled = !visible;
+        });
+        const selOpt = slotSelect.options[slotSelect.selectedIndex];
+        if (selOpt && selOpt.value && selOpt.hidden) {
+            slotSelect.value = '';
+        }
+        onPermReqSlotChange();
+    }
+
+    function onPermReqSlotChange() {
+        updatePermTargetSlots();
+        updatePermPreview();
+    }
+
+    function updatePermTargetSlots() {
+        const reqSelect = document.getElementById('perm_req_tt_id');
+        const reqOpt = reqSelect.options[reqSelect.selectedIndex];
+        const reqSem = reqOpt && reqOpt.value ? reqOpt.getAttribute('data-semester') : null;
+        const reqBatch = reqOpt && reqOpt.value ? reqOpt.getAttribute('data-batch') : null;
+        const reqAy = reqOpt && reqOpt.value ? reqOpt.getAttribute('data-ay') : null;
+        const reqDay = reqOpt && reqOpt.value ? reqOpt.getAttribute('data-day') : null;
+        const reqPeriod = reqOpt && reqOpt.value ? reqOpt.getAttribute('data-period') : null;
+
+        const staffId = document.getElementById('perm_target_staff_id').value;
+        const dayFilter = document.getElementById('perm_target_day_filter').value;
+        const targetSelect = document.getElementById('perm_target_tt_id');
+        const prevVal = targetSelect.value;
+
+        targetSelect.innerHTML = '<option value="">-- Choose Partner Weekly Slot --</option>';
+
+        if (!staffId) {
+            targetSelect.innerHTML = '<option value="">-- Select Faculty First --</option>';
+            updatePermPreview();
+            return;
+        }
+
+        const sched = staffWeeklySchedules[staffId];
+        if (!sched) {
+            targetSelect.innerHTML = '<option value="">-- No Weekly Classes Assigned --</option>';
+            updatePermPreview();
+            return;
+        }
+
+        const daysToScan = dayFilter === 'ALL' ? weekdayOrder : [dayFilter];
+        let totalAdded = 0;
+
+        daysToScan.forEach(d => {
+            const list = sched[d] || [];
+            list.forEach(item => {
+                const opt = document.createElement('option');
+                opt.value = item.tt_id;
+
+                let incompatReason = '';
+                if (reqSem !== null) {
+                    if (String(item.academic_year) !== String(reqAy)) {
+                        incompatReason = `Different AY (${item.academic_year})`;
+                    } else if (String(item.semester) !== String(reqSem)) {
+                        incompatReason = `Sem ${item.semester} (Must match Sem ${reqSem})`;
+                    } else if (String(item.batch) !== String(reqBatch)) {
+                        incompatReason = `Batch ${item.batch} (Must match ${reqBatch})`;
+                    } else if (d === reqDay && String(item.period) === String(reqPeriod)) {
+                        incompatReason = 'Same Day & Period';
+                    }
+                }
+
+                const batchTag = item.batch && item.batch !== 'All' ? ` (${item.batch})` : '';
+                const baseText = `${d.slice(0, 3)} P${item.period} • Sem ${item.semester} • ${item.subject_code}${batchTag}`;
+                opt.textContent = incompatReason ? `${baseText} [${incompatReason}]` : baseText;
+                if (incompatReason) {
+                    opt.disabled = true;
+                }
+
+                opt.setAttribute('data-day', d);
+                opt.setAttribute('data-period', item.period);
+                opt.setAttribute('data-semester', item.semester);
+                opt.setAttribute('data-subject', `${item.subject_code} - ${item.subject_name}`);
+                opt.setAttribute('data-subject-code', item.subject_code);
+                targetSelect.appendChild(opt);
+                totalAdded += 1;
+            });
+        });
+
+        if (totalAdded === 0) {
+            targetSelect.innerHTML = `<option value="">-- No classes found for selected filter --</option>`;
+        } else if (prevVal) {
+            const match = Array.from(targetSelect.options).find(o => o.value === prevVal && !o.disabled);
+            if (match) targetSelect.value = prevVal;
+        }
+        updatePermPreview();
+    }
+
+    function updatePermPreview() {
+        const reqSelect = document.getElementById('perm_req_tt_id');
+        const targetSelect = document.getElementById('perm_target_tt_id');
+        const staffSelect = document.getElementById('perm_target_staff_id');
+        const previewBox = document.getElementById('permPreviewBox');
+
+        const reqOpt = reqSelect.options[reqSelect.selectedIndex];
+        const targetOpt = targetSelect.options[targetSelect.selectedIndex];
+        const partnerName = staffSelect.options[staffSelect.selectedIndex]
+            ? staffSelect.options[staffSelect.selectedIndex].text.split('(')[0].trim()
+            : 'Partner';
+
+        if (reqOpt && reqOpt.value && targetOpt && targetOpt.value && !targetOpt.disabled) {
+            const rDay = reqOpt.getAttribute('data-day');
+            const rPeriod = reqOpt.getAttribute('data-period');
+            const rSub = reqOpt.getAttribute('data-subject-code');
+            const rSem = reqOpt.getAttribute('data-semester');
+
+            const tDay = targetOpt.getAttribute('data-day');
+            const tPeriod = targetOpt.getAttribute('data-period');
+            const tSub = targetOpt.getAttribute('data-subject-code');
+
+            document.getElementById('permPrevMyNewVal').textContent = `${tDay} • Period ${tPeriod}`;
+            document.getElementById('permPrevMyNewSub').textContent = `You teach ${rSub} (Sem ${rSem})`;
+            document.getElementById('permPrevMyOld').textContent = `Moved from ${rDay} P${rPeriod}`;
+
+            document.getElementById('permPrevPartnerNewVal').textContent = `${rDay} • Period ${rPeriod}`;
+            document.getElementById('permPrevPartnerNewSub').textContent = `${partnerName} teaches ${tSub} (Sem ${rSem})`;
+            document.getElementById('permPrevPartnerOld').textContent = `Moved from ${tDay} P${tPeriod}`;
+
+            previewBox.style.display = 'flex';
+        } else {
+            previewBox.style.display = 'none';
+        }
+    }
+
     document.addEventListener("DOMContentLoaded", function() {
         updateTargetPeriods();
+        updatePermTargetSlots();
     });
 </script>
 {% endblock %}

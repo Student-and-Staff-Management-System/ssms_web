@@ -745,7 +745,7 @@
                 <a href="{% url 'staffs:staff_dashboard' %}" class="btn btn-outline">
                     <i class="ri-dashboard-line"></i> Dashboard
                 </a>
-                {% if subject.staff == current_staff %}
+                {% if subject.staff == current_staff and not is_today_holiday %}
                 <a href="{% url 'staffs:manage_attendance' subject.id %}" class="btn btn-primary">
                     <i class="ri-checkbox-line"></i> Mark
                 </a>
@@ -816,13 +816,26 @@
                         <option value="critical" {% if filters.status == 'critical' %}selected{% endif %}>Critical (&lt;60%)</option>
                     </select>
                 </div>
+                {% if archived_years %}
+                <div>
+                    <select name="archive_ay" class="form-control" title="Switch to Archived Cohort">
+                        <option value="">Current Active Cohort</option>
+                        {% for ay in archived_years %}
+                        <option value="{{ ay }}" {% if selected_archive_ay == ay %}selected{% endif %}>Archived: {{ ay }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                {% endif %}
 
                 <!-- Filter Submit & Reset Buttons -->
                 <div class="filter-btn-group">
                     <button type="submit" class="btn btn-primary">
                         <i class="ri-filter-3-line"></i> Filter
                     </button>
-                    {% if filters.start_date or filters.end_date or filters.q or filters.status or filters.batch and filters.batch != 'all' %}
+                    <a href="{% url 'staffs:historical_attendance' %}?scope=my_courses&subject_code={{ subject.code }}" class="btn btn-outline" title="All Historical Cohorts">
+                        <i class="ri-history-line"></i> History
+                    </a>
+                    {% if filters.start_date or filters.end_date or filters.q or filters.status or filters.archive_ay or filters.batch and filters.batch != 'all' %}
                     <a href="?" class="btn btn-outline" title="Clear Filters">
                         <i class="ri-refresh-line"></i> Clear
                     </a>

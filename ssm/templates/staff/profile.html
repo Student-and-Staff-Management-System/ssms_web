@@ -1310,6 +1310,31 @@
                         {% endfor %}
                     </div>
                 </div>
+
+                <!-- NPTEL Certificates -->
+                <div class="card" style="margin-top: 16px;">
+                    <div class="card-header">
+                        <div class="card-title" style="display:flex; align-items:center; gap:8px;">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--primary)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="6"/><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"/></svg>
+                            <span>NPTEL Certificates ({{ staff.nptel_certificates.count }})</span>
+                        </div>
+                    </div>
+                    <div class="items-list">
+                        {% for cert in staff.nptel_certificates.all %}
+                        <div class="item-card">
+                            <div class="item-title">{{ cert.course_name }}</div>
+                            <div class="item-meta">
+                                Score: <strong>{{ cert.mark }}%</strong>
+                                {% if cert.certificate_file %}
+                                 • <a href="{{ cert.certificate_file.url }}" target="_blank" rel="noopener noreferrer" style="color: var(--primary); font-weight: 600; text-decoration: none;">View Certificate</a>
+                                {% endif %}
+                            </div>
+                        </div>
+                        {% empty %}
+                        <div style="padding: 20px; color: var(--text-light);">No NPTEL certificates listed.</div>
+                        {% endfor %}
+                    </div>
+                </div>
             </div>
             {% endif %}
 

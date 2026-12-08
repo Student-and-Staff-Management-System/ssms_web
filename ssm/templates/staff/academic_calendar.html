@@ -1,143 +1,681 @@
 {% extends 'staff/staff_base.html' %}
 {% load static %}
 
-{% block title %}Holiday & Day Order Manager | SSM{% endblock %}
-{% block page_title %}Holiday & Day Order Manager{% endblock %}
-{% block page_subtitle %}Manage Govt/Institute Holidays and Special Working Days with custom Day Orders{% endblock %}
+{% block title %}Academic Calendar | SSM{% endblock %}
+{% block page_title %}Academic Calendar Console{% endblock %}
+{% block page_subtitle %}Manage term schedules, working day numbering, holidays, vacations, and Day Orders.{% endblock %}
 
 {% block extra_css %}
 <style>
-    .cal-card {
-        background: #ffffff;
-        border: 1px solid #e2e8f0;
-        border-radius: 12px;
-        padding: 20px 24px;
-        margin-bottom: 24px;
-        box-shadow: 0 4px 16px rgba(15, 23, 42, 0.04);
-    }
-    .cal-title {
-        font-size: 1.1rem;
-        font-weight: 700;
-        color: #0f172a;
-        margin-bottom: 16px;
+    .ac-wrap {
         display: flex;
-        align-items: center;
-        gap: 8px;
+        flex-direction: column;
+        gap: 14px;
+        margin-top: 8px;
     }
-    .form-grid {
+
+    .ac-card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 16px 20px;
+    }
+
+    .ac-kpi-grid {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-        gap: 16px;
-        align-items: end;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 10px;
     }
-    .form-group label {
-        display: block;
-        font-size: 0.82rem;
-        font-weight: 600;
-        color: #475569;
-        margin-bottom: 6px;
-    }
-    .form-control {
-        width: 100%;
-        padding: 9px 12px;
-        border: 1px solid #cbd5e1;
+
+    .ac-kpi {
+        background: var(--surface);
+        border: 1px solid var(--border);
         border-radius: 8px;
-        font-size: 0.88rem;
-        font-family: inherit;
-        outline: none;
-        transition: border-color 0.15s;
+        padding: 12px 16px;
     }
-    .form-control:focus {
-        border-color: #5a7d7c;
-        box-shadow: 0 0 0 3px rgba(90, 125, 124, 0.15);
-    }
-    .btn-submit {
-        background: #5a7d7c;
-        color: #ffffff;
-        border: none;
-        padding: 10px 20px;
-        border-radius: 8px;
+
+    .ac-kpi-label {
+        font-size: 0.72rem;
         font-weight: 600;
-        font-size: 0.88rem;
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+        color: var(--text-muted);
+    }
+
+    .ac-kpi-val {
+        font-size: 1.35rem;
+        font-weight: 700;
+        color: var(--text-main);
+        margin-top: 2px;
+    }
+
+    .ac-tabs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        border-bottom: 1px solid var(--border);
+        padding-bottom: 12px;
+        margin-bottom: 14px;
+    }
+
+    .ac-tab-btn {
+        padding: 7px 14px;
+        border-radius: 6px;
+        border: 1px solid var(--border);
+        background: var(--surface);
+        color: var(--text-secondary);
+        font-size: 0.84rem;
+        font-weight: 600;
         cursor: pointer;
-        transition: background 0.15s;
         display: inline-flex;
         align-items: center;
         gap: 6px;
     }
-    .btn-submit:hover {
-        background: #4a6b69;
+
+    .ac-tab-btn.active {
+        background: var(--primary);
+        color: #ffffff;
+        border-color: var(--primary);
     }
-    .badge-holiday {
-        background: #fef2f2;
-        color: #991b1b;
-        border: 1px solid #fecaca;
-        padding: 3px 8px;
-        border-radius: 6px;
-        font-weight: 700;
-        font-size: 0.75rem;
+
+    .ac-panel {
+        display: none;
     }
-    .badge-working {
-        background: #eff6ff;
-        color: #1e40af;
-        border: 1px solid #bfdbfe;
-        padding: 3px 8px;
-        border-radius: 6px;
-        font-weight: 700;
-        font-size: 0.75rem;
+
+    .ac-panel.active {
+        display: block;
     }
-    .override-table {
-        width: 100%;
-        border-collapse: collapse;
-        margin-top: 12px;
+
+    .ac-form-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+        gap: 12px;
+        align-items: end;
     }
-    .override-table th, .override-table td {
-        padding: 12px 14px;
-        border-bottom: 1px solid #e2e8f0;
-        text-align: left;
-        font-size: 0.88rem;
+
+    .ac-field {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
     }
-    .override-table th {
-        background: #f8fafc;
+
+    .ac-field label {
+        font-size: 0.74rem;
         font-weight: 600;
-        color: #475569;
-        font-size: 0.8rem;
+        color: var(--text-secondary);
         text-transform: uppercase;
         letter-spacing: 0.03em;
+    }
+
+    .ac-input,
+    .ac-select {
+        height: 36px;
+        padding: 0 10px;
+        border: 1px solid var(--border-strong, var(--border));
+        border-radius: 6px;
+        background: var(--surface-elevated, var(--surface));
+        color: var(--text-main);
+        font-size: 0.85rem;
+        width: 100%;
+    }
+
+    .ac-btn {
+        height: 36px;
+        padding: 0 14px;
+        border-radius: 6px;
+        border: 1px solid transparent;
+        font-size: 0.84rem;
+        font-weight: 600;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        text-decoration: none;
+        white-space: nowrap;
+    }
+
+    .ac-btn-sm {
+        height: 28px;
+        padding: 0 9px;
+        font-size: 0.76rem;
+    }
+
+    .ac-btn-primary {
+        background: var(--primary);
+        color: #ffffff;
+    }
+
+    .ac-btn-primary:hover {
+        background: var(--primary-hover, var(--primary-dark));
+    }
+
+    .ac-btn-outline {
+        background: var(--surface);
+        color: var(--text-primary);
+        border-color: var(--border);
+    }
+
+    .ac-btn-outline:hover {
+        background: var(--surface-hover);
+    }
+
+    .ac-btn-danger {
+        background: var(--danger-surface, #fee2e2);
+        color: var(--danger-text, #991b1b);
+        border-color: var(--danger-border, #fecaca);
+    }
+
+    .ac-table-wrap {
+        overflow-x: auto;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--surface);
+    }
+
+    .ac-table {
+        width: 100%;
+        border-collapse: collapse;
+        min-width: 680px;
+        font-size: 0.85rem;
+    }
+
+    .ac-table th {
+        background: var(--surface-subtle, var(--surface-hover));
+        color: var(--text-secondary);
+        font-size: 0.74rem;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+        padding: 10px 14px;
+        border-bottom: 1px solid var(--border);
+        text-align: left;
+    }
+
+    .ac-table td {
+        padding: 9px 14px;
+        border-bottom: 1px solid var(--border);
+        color: var(--text-primary);
+        vertical-align: middle;
+    }
+
+    .ac-row-holiday {
+        background: rgba(248, 113, 113, 0.06);
+    }
+
+    .ac-row-order {
+        background: rgba(90, 125, 124, 0.06);
+    }
+
+    .ac-badge {
+        display: inline-block;
+        padding: 2px 8px;
+        border-radius: 6px;
+        font-size: 0.75rem;
+        font-weight: 600;
+    }
+
+    .ac-badge-hol {
+        background: var(--danger-surface, #fee2e2);
+        color: var(--danger-text, #991b1b);
+        border: 1px solid var(--danger-border, #fecaca);
+    }
+
+    .ac-badge-work {
+        background: var(--primary-surface, rgba(90, 125, 124, 0.14));
+        color: var(--primary);
+        border: 1px solid var(--primary-border, rgba(90, 125, 124, 0.35));
+    }
+
+    .ac-workday-num {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 30px;
+        height: 26px;
+        padding: 0 8px;
+        border-radius: 6px;
+        background: var(--surface-subtle, var(--surface-hover));
+        border: 1px solid var(--border);
+        font-weight: 700;
+        color: var(--text-main);
+    }
+
+    .ac-check-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 16px;
+        align-items: center;
+        margin-top: 12px;
+        font-size: 0.84rem;
+        color: var(--text-primary);
+    }
+
+    .ac-check-label {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        cursor: pointer;
+    }
+
+    .ac-modal {
+        display: none;
+        position: fixed;
+        inset: 0;
+        background: rgba(15, 23, 42, 0.55);
+        z-index: 9999;
+        align-items: center;
+        justify-content: center;
+        padding: 16px;
+    }
+
+    .ac-modal.open {
+        display: flex;
+    }
+
+    .ac-modal-box {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 20px;
+        width: 100%;
+        max-width: 480px;
+    }
+
+    @media (max-width: 639px) {
+        .ac-kpi-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+    }
+
+    @media print {
+        .no-print {
+            display: none !important;
+        }
+        .ac-table th:last-child,
+        .ac-table td:last-child {
+            display: none;
+        }
     }
 </style>
 {% endblock %}
 
 {% block content %}
-<div style="max-width: 1200px; margin: 0 auto; padding: 20px 16px;">
-    
-    <!-- Add New Override Form -->
-    <div class="cal-card">
-        <div class="cal-title">
-            <i class="ri-calendar-event-line" style="color: #5a7d7c;"></i>
-            Declare Holiday or Special Working Day Order
+<div class="ac-wrap">
+    {% if messages %}
+        {% for message in messages %}
+        <div class="alert {% if message.tags == 'success' %}alert-success{% elif message.tags == 'error' %}alert-danger{% else %}alert-warning{% endif %} no-print" style="padding: 12px 16px; border-radius: 8px; border: 1px solid var(--border);">
+            {{ message }}
+        </div>
+        {% endfor %}
+    {% endif %}
+
+    {% if unsynced_holiday_count > 0 %}
+    <div class="ac-card no-print" style="border-left: 3px solid var(--warning, #f59e0b); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;">
+        <div>
+            <div style="font-weight: 600; color: var(--text-main);">
+                <i class="ri-alert-line" style="color: var(--warning, #d97706);"></i> {{ unsynced_holiday_count }} attendance record(s) found on Academic Calendar holidays
+            </div>
+            <div style="font-size: 0.82rem; color: var(--text-muted);">Click Sync to mark those records as Holiday and refresh scheduled sessions.</div>
         </div>
         <form method="POST" action="{% url 'staffs:academic_calendar_console' %}">
             {% csrf_token %}
-            <input type="hidden" name="action" value="add_override">
-            
-            <div class="form-grid">
-                <div class="form-group">
-                    <label for="override_date">Date</label>
-                    <input type="date" id="override_date" name="override_date" class="form-control" required>
+            <input type="hidden" name="action" value="sync_holidays">
+            <input type="hidden" name="next_qs" value="{{ base_qs }}">
+            <button type="submit" class="ac-btn ac-btn-primary">
+                <i class="ri-refresh-line"></i> Sync Holidays Now
+            </button>
+        </form>
+    </div>
+    {% endif %}
+
+    <!-- KPI Summary -->
+    <section class="ac-kpi-grid no-print">
+        <div class="ac-kpi">
+            <div class="ac-kpi-label">Working Days</div>
+            <div class="ac-kpi-val" style="color: var(--primary);">{{ total_working_days }}</div>
+        </div>
+        <div class="ac-kpi">
+            <div class="ac-kpi-label">Declared Holidays</div>
+            <div class="ac-kpi-val">{{ total_holidays }}</div>
+        </div>
+        <div class="ac-kpi">
+            <div class="ac-kpi-label">Custom Day Orders</div>
+            <div class="ac-kpi-val">{{ total_day_orders }}</div>
+        </div>
+        <div class="ac-kpi">
+            <div class="ac-kpi-label">Total Calendar Rows</div>
+            <div class="ac-kpi-val">{{ overrides|length }}</div>
+        </div>
+    </section>
+
+    <!-- Power Tools Card -->
+    <section class="ac-card no-print">
+        <div class="ac-tabs">
+            <button type="button" class="ac-tab-btn active" onclick="switchCalTab('panel-single', this)">
+                <i class="ri-calendar-event-line"></i> Declare Holiday / Event / Day Order
+            </button>
+            <button type="button" class="ac-tab-btn" onclick="switchCalTab('panel-generate', this)">
+                <i class="ri-calendar-2-line"></i> Generate Semester Schedule
+            </button>
+            <button type="button" class="ac-tab-btn" onclick="switchCalTab('panel-csv', this)">
+                <i class="ri-file-excel-2-line"></i> Import / Export &amp; Print
+            </button>
+        </div>
+
+        <!-- TAB 1: Single Date or Date Range Holiday / Day Order -->
+        <div id="panel-single" class="ac-panel active">
+            <form method="POST" action="{% url 'staffs:academic_calendar_console' %}">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="add_override">
+                <input type="hidden" name="next_qs" value="{{ base_qs }}">
+                <div class="ac-form-grid">
+                    <div class="ac-field">
+                        <label for="override_date">From Date</label>
+                        <input type="date" id="override_date" name="override_date" class="ac-input" required>
+                    </div>
+                    <div class="ac-field">
+                        <label for="end_date">To Date (Optional Range)</label>
+                        <input type="date" id="end_date" name="end_date" class="ac-input" title="Leave blank for single day, or set end date for vacation/break">
+                    </div>
+                    <div class="ac-field">
+                        <label for="day_type">Day Type</label>
+                        <select id="day_type" name="day_type" class="ac-select" onchange="toggleDayOrderSelect()">
+                            <option value="Holiday">Holiday (No Attendance)</option>
+                            <option value="WorkingDay">Working Day / Custom Order</option>
+                        </select>
+                    </div>
+                    <div class="ac-field" id="day_order_group" style="display: none;">
+                        <label for="day_order">Follows Day Order</label>
+                        <select id="day_order" name="day_order" class="ac-select">
+                            <option value="">Standard Weekday Order</option>
+                            <option value="Monday">Monday Order</option>
+                            <option value="Tuesday">Tuesday Order</option>
+                            <option value="Wednesday">Wednesday Order</option>
+                            <option value="Thursday">Thursday Order</option>
+                            <option value="Friday">Friday Order</option>
+                        </select>
+                    </div>
+                    <div class="ac-field">
+                        <label for="title">Particulars / Title</label>
+                        <input type="text" id="title" name="title" class="ac-input" placeholder="e.g. Short Vacation, Republic Day, Class Committee Meeting">
+                    </div>
+                    <div class="ac-field">
+                        <label for="academic_year">Academic Year</label>
+                        <input type="text" id="academic_year" name="academic_year" value="{{ selected_ay|default:default_academic_year }}" class="ac-input">
+                    </div>
+                    <div class="ac-field">
+                        <label for="semester_type">Semester Term</label>
+                        <select id="semester_type" name="semester_type" class="ac-select">
+                            <option value="All">All</option>
+                            <option value="Odd" {% if selected_term == 'Odd' %}selected{% endif %}>Odd Semester</option>
+                            <option value="Even" {% if selected_term == 'Even' %}selected{% endif %}>Even Semester</option>
+                        </select>
+                    </div>
                 </div>
-                
-                <div class="form-group">
-                    <label for="day_type">Day Type</label>
-                    <select id="day_type" name="day_type" class="form-control" onchange="toggleDayOrderSelect()" required>
-                        <option value="Holiday">🏖️ Holiday (Govt / Institute Leave)</option>
-                        <option value="WorkingDay">📅 Working Day (Custom Day Order)</option>
+                <div class="ac-check-row" style="justify-content: space-between;">
+                    <label class="ac-check-label">
+                        <input type="checkbox" name="sync_attendance" value="true" checked>
+                        <span>Also mark existing/scheduled attendance on declared Holiday dates as <strong>Holiday</strong> (excluded from calculation)</span>
+                    </label>
+                    <button type="submit" class="ac-btn ac-btn-primary">
+                        <i class="ri-save-3-line"></i> Save Calendar Entry
+                    </button>
+                </div>
+            </form>
+        </div>
+
+        <!-- TAB 2: Generate Semester Schedule -->
+        <div id="panel-generate" class="ac-panel">
+            <form method="POST" action="{% url 'staffs:academic_calendar_console' %}">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="generate_semester">
+                <input type="hidden" name="next_qs" value="{{ base_qs }}">
+                <div class="ac-form-grid">
+                    <div class="ac-field">
+                        <label for="gen_start_date">Commencement Date</label>
+                        <input type="date" id="gen_start_date" name="gen_start_date" class="ac-input" required>
+                    </div>
+                    <div class="ac-field">
+                        <label for="gen_end_date">Last Instructional Date</label>
+                        <input type="date" id="gen_end_date" name="gen_end_date" class="ac-input" required>
+                    </div>
+                    <div class="ac-field">
+                        <label for="commencement_title">Day 1 Particulars</label>
+                        <input type="text" id="commencement_title" name="commencement_title" class="ac-input" value="Commencement of Even Semester">
+                    </div>
+                    <div class="ac-field">
+                        <label for="gen_academic_year">Academic Year</label>
+                        <input type="text" id="gen_academic_year" name="gen_academic_year" class="ac-input" value="{{ selected_ay|default:default_academic_year }}">
+                    </div>
+                    <div class="ac-field">
+                        <label for="gen_semester_type">Term</label>
+                        <select id="gen_semester_type" name="gen_semester_type" class="ac-select">
+                            <option value="Even">Even Semester</option>
+                            <option value="Odd">Odd Semester</option>
+                            <option value="All">All</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="ac-check-row" style="justify-content: space-between;">
+                    <div style="display: flex; flex-wrap: wrap; gap: 16px;">
+                        <label class="ac-check-label">
+                            <input type="checkbox" name="auto_sunday" value="true" checked> Auto-mark Sundays as Holiday
+                        </label>
+                        <label class="ac-check-label">
+                            <input type="checkbox" name="auto_saturday" value="true" checked> Auto-mark Saturdays as Holiday
+                        </label>
+                        <label class="ac-check-label">
+                            <input type="checkbox" name="overwrite_existing" value="true"> Overwrite existing entries in range
+                        </label>
+                    </div>
+                    <button type="submit" class="ac-btn ac-btn-primary">
+                        <i class="ri-magic-line"></i> Generate Calendar
+                    </button>
+                </div>
+            </form>
+        </div>
+
+        <!-- TAB 3: Bulk CSV Import & Actions -->
+        <div id="panel-csv" class="ac-panel">
+            <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 14px;">
+                <form method="POST" action="{% url 'staffs:academic_calendar_console' %}" enctype="multipart/form-data" style="display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end;">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="import_csv">
+                    <input type="hidden" name="next_qs" value="{{ base_qs }}">
+                    <div class="ac-field">
+                        <label for="calendar_csv">Upload CSV (date, particulars, day_type, day_order)</label>
+                        <input type="file" id="calendar_csv" name="calendar_csv" accept=".csv" class="ac-input" style="padding-top: 6px;" required>
+                    </div>
+                    <div class="ac-field">
+                        <label for="import_academic_year">Academic Year</label>
+                        <input type="text" id="import_academic_year" name="import_academic_year" value="{{ selected_ay|default:default_academic_year }}" class="ac-input" style="width: 120px;">
+                    </div>
+                    <button type="submit" class="ac-btn ac-btn-primary"><i class="ri-upload-2-line"></i> Import CSV</button>
+                </form>
+
+                <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+                    <form method="POST" action="{% url 'staffs:academic_calendar_console' %}">
+                        {% csrf_token %}
+                        <input type="hidden" name="action" value="sync_holidays">
+                        <input type="hidden" name="next_qs" value="{{ base_qs }}">
+                        <button type="submit" class="ac-btn ac-btn-outline"><i class="ri-refresh-line"></i> Sync Attendance Holidays</button>
+                    </form>
+                    <a href="?{{ base_qs }}&export=csv" class="ac-btn ac-btn-outline"><i class="ri-download-2-line"></i> Export Official CSV</a>
+                    <button type="button" onclick="window.print()" class="ac-btn ac-btn-outline"><i class="ri-printer-line"></i> Print Official Calendar</button>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Filters Bar -->
+    <section class="ac-card no-print">
+        <form method="GET" class="ac-form-grid">
+            <div class="ac-field">
+                <label for="f_ay">Academic Year</label>
+                <select id="f_ay" name="academic_year" class="ac-select">
+                    <option value="">All Years</option>
+                    {% for ay in available_years %}
+                    <option value="{{ ay }}" {% if selected_ay == ay %}selected{% endif %}>{{ ay }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="ac-field">
+                <label for="f_term">Term</label>
+                <select id="f_term" name="semester_type" class="ac-select">
+                    <option value="">All Terms</option>
+                    <option value="Even" {% if selected_term == 'Even' %}selected{% endif %}>Even Semester</option>
+                    <option value="Odd" {% if selected_term == 'Odd' %}selected{% endif %}>Odd Semester</option>
+                </select>
+            </div>
+            <div class="ac-field">
+                <label for="f_month">Month</label>
+                <select id="f_month" name="month" class="ac-select">
+                    <option value="">All Months</option>
+                    {% for m in available_months %}
+                    <option value="{{ m }}" {% if selected_month == m %}selected{% endif %}>{{ m }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="ac-field">
+                <label for="f_type">Show</label>
+                <select id="f_type" name="filter_type" class="ac-select">
+                    <option value="">All Entries</option>
+                    <option value="Holiday" {% if filter_type == 'Holiday' %}selected{% endif %}>Holidays Only</option>
+                    <option value="WorkingDay" {% if filter_type == 'WorkingDay' %}selected{% endif %}>Working Days Only</option>
+                    <option value="events" {% if filter_type == 'events' %}selected{% endif %}>Special Events &amp; Orders</option>
+                    <option value="day_order" {% if filter_type == 'day_order' %}selected{% endif %}>Custom Day Orders</option>
+                </select>
+            </div>
+            <div class="ac-field">
+                <label for="f_q">Search</label>
+                <input type="text" id="f_q" name="q" value="{{ search_query }}" placeholder="Search occasion, date, day..." class="ac-input">
+            </div>
+            <div style="display: flex; gap: 8px; align-items: flex-end;">
+                <button type="submit" class="ac-btn ac-btn-primary"><i class="ri-filter-3-line"></i> Filter</button>
+                <a href="{% url 'staffs:academic_calendar_console' %}" class="ac-btn ac-btn-outline">Reset</a>
+            </div>
+        </form>
+    </section>
+
+    <!-- Master Official Academic Calendar Table -->
+    <section class="ac-table-wrap">
+        <table class="ac-table">
+            <thead>
+                <tr>
+                    <th>Date</th>
+                    <th>Day</th>
+                    <th>Particulars / Schedule</th>
+                    <th style="text-align: center;">Working Day</th>
+                    <th style="text-align: right;">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in rows %}
+                <tr class="{% if row.is_holiday %}ac-row-holiday{% elif row.entry.day_order %}ac-row-order{% endif %}">
+                    <td style="font-weight: 600; white-space: nowrap;">{{ row.date|date:"d-m-Y" }}</td>
+                    <td>{{ row.day_name }}</td>
+                    <td>
+                        <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px;">
+                            {% if row.is_holiday %}
+                            <span class="ac-badge ac-badge-hol">Holiday</span>
+                            {% elif row.entry.day_order %}
+                            <span class="ac-badge ac-badge-work">{{ row.entry.day_order }} Order</span>
+                            {% endif %}
+                            <span style="font-weight: {% if row.particulars %}600{% else %}400{% endif %}; color: var(--text-main);">
+                                {{ row.particulars }}
+                            </span>
+                        </div>
+                        {% if row.entry.description %}
+                        <div style="font-size: 0.76rem; color: var(--text-muted); margin-top: 2px;">{{ row.entry.description }}</div>
+                        {% endif %}
+                    </td>
+                    <td style="text-align: center;">
+                        {% if row.working_day_number %}
+                        <span class="ac-workday-num">{{ row.working_day_number }}</span>
+                        {% else %}
+                        <span style="color: var(--text-muted);">&mdash;</span>
+                        {% endif %}
+                    </td>
+                    <td style="text-align: right; white-space: nowrap;">
+                        <div style="display: inline-flex; gap: 6px;">
+                            <button type="button" class="ac-btn ac-btn-outline ac-btn-sm"
+                                onclick="openQuickEdit('{{ row.entry.id }}', '{{ row.date|date:"d-m-Y" }}', '{{ row.entry.day_type }}', '{{ row.entry.day_order|default:"" }}', '{{ row.entry.title|escapejs }}', '{{ row.entry.description|default:""|escapejs }}')">
+                                Edit
+                            </button>
+                            <form method="POST" action="{% url 'staffs:academic_calendar_console' %}" style="display: inline;">
+                                {% csrf_token %}
+                                <input type="hidden" name="action" value="quick_toggle">
+                                <input type="hidden" name="override_id" value="{{ row.entry.id }}">
+                                <input type="hidden" name="next_qs" value="{{ base_qs }}">
+                                <button type="submit" class="ac-btn ac-btn-outline ac-btn-sm" title="Toggle Holiday / Working Day">
+                                    {% if row.is_holiday %}Make Working{% else %}Make Holiday{% endif %}
+                                </button>
+                            </form>
+                            <form method="POST" action="{% url 'staffs:academic_calendar_console' %}" onsubmit="return confirm('Remove this Academic Calendar entry?');" style="display: inline;">
+                                {% csrf_token %}
+                                <input type="hidden" name="action" value="delete_override">
+                                <input type="hidden" name="override_id" value="{{ row.entry.id }}">
+                                <input type="hidden" name="next_qs" value="{{ base_qs }}">
+                                <button type="submit" class="ac-btn ac-btn-danger ac-btn-sm" aria-label="Remove entry">
+                                    <i class="ri-delete-bin-line"></i>
+                                </button>
+                            </form>
+                        </div>
+                    </td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="5" style="text-align: center; padding: 36px; color: var(--text-muted);">
+                        No Academic Calendar entries configured yet. Use "Declare Holiday / Event" or "Generate Semester Schedule" above.
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </section>
+
+    {% if page_obj.paginator.num_pages > 1 %}
+    <div class="ac-card no-print" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; padding: 10px 16px;">
+        <span style="font-size: 0.82rem; color: var(--text-secondary);">
+            Showing {{ page_obj.start_index }}–{{ page_obj.end_index }} of {{ page_obj.paginator.count }} entries (Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }})
+        </span>
+        <div style="display: flex; gap: 6px;">
+            {% if page_obj.has_previous %}
+            <a href="?{{ base_qs }}&page={{ page_obj.previous_page_number }}" class="ac-btn ac-btn-outline ac-btn-sm">Prev</a>
+            {% endif %}
+            {% if page_obj.has_next %}
+            <a href="?{{ base_qs }}&page={{ page_obj.next_page_number }}" class="ac-btn ac-btn-outline ac-btn-sm">Next</a>
+            {% endif %}
+        </div>
+    </div>
+    {% endif %}
+</div>
+
+<!-- Quick Edit Modal -->
+<div id="quickEditModal" class="ac-modal">
+    <div class="ac-modal-box">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px;">
+            <h3 style="margin: 0; font-size: 1rem;">Edit Calendar Day: <span id="qe_date_label"></span></h3>
+            <button type="button" onclick="closeQuickEdit()" style="background: none; border: none; font-size: 1.3rem; cursor: pointer; color: var(--text-muted);">&times;</button>
+        </div>
+        <form method="POST" action="{% url 'staffs:academic_calendar_console' %}">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="quick_edit">
+            <input type="hidden" name="override_id" id="qe_id">
+            <input type="hidden" name="next_qs" value="{{ base_qs }}">
+            <div style="display: flex; flex-direction: column; gap: 12px;">
+                <div class="ac-field">
+                    <label for="qe_day_type">Day Type</label>
+                    <select id="qe_day_type" name="day_type" class="ac-select" onchange="toggleQeOrder()">
+                        <option value="WorkingDay">Working Day</option>
+                        <option value="Holiday">Holiday</option>
                     </select>
                 </div>
-                
-                <div class="form-group" id="day_order_group" style="display: none;">
-                    <label for="day_order">Follows Day Order</label>
-                    <select id="day_order" name="day_order" class="form-control">
+                <div class="ac-field" id="qe_order_wrap">
+                    <label for="qe_day_order">Day Order</label>
+                    <select id="qe_day_order" name="day_order" class="ac-select">
+                        <option value="">Standard Weekday Order</option>
                         <option value="Monday">Monday Order</option>
                         <option value="Tuesday">Tuesday Order</option>
                         <option value="Wednesday">Wednesday Order</option>
@@ -145,107 +683,54 @@
                         <option value="Friday">Friday Order</option>
                     </select>
                 </div>
-
-                <div class="form-group">
-                    <label for="title">Title / Occasion</label>
-                    <input type="text" id="title" name="title" class="form-control" placeholder="e.g. Independence Day, Working Saturday" required>
+                <div class="ac-field">
+                    <label for="qe_title">Particulars / Title</label>
+                    <input type="text" id="qe_title" name="title" class="ac-input" placeholder="Event, Holiday or Meeting details">
                 </div>
-            </div>
-
-            <div style="margin-top: 14px;">
-                <div class="form-group">
-                    <label for="description">Description / Notes (Optional)</label>
-                    <input type="text" id="description" name="description" class="form-control" placeholder="e.g. Saturday working following Monday timetable order">
+                <div class="ac-field">
+                    <label for="qe_desc">Notes (Optional)</label>
+                    <input type="text" id="qe_desc" name="description" class="ac-input">
                 </div>
-            </div>
-
-            <div style="margin-top: 16px; text-align: right;">
-                <button type="submit" class="btn-submit">
-                    <i class="ri-add-line"></i> Save Calendar Override
-                </button>
+                <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px;">
+                    <button type="button" onclick="closeQuickEdit()" class="ac-btn ac-btn-outline">Cancel</button>
+                    <button type="submit" class="ac-btn ac-btn-primary">Save Changes</button>
+                </div>
             </div>
         </form>
     </div>
-
-    <!-- Calendar Overrides Table -->
-    <div class="cal-card">
-        <div class="cal-title">
-            <i class="ri-list-check" style="color: #5a7d7c;"></i>
-            Configured Holiday & Day Order Overrides
-        </div>
-
-        {% if overrides %}
-        <div style="overflow-x: auto;">
-            <table class="override-table">
-                <thead>
-                    <tr>
-                        <th>Date</th>
-                        <th>Day Type</th>
-                        <th>Effective Order</th>
-                        <th>Title & Description</th>
-                        <th style="text-align: right;">Action</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for item in overrides %}
-                    <tr>
-                        <td style="font-weight: 600; color: #0f172a;">
-                            {{ item.date|date:"d-M-Y (D)" }}
-                        </td>
-                        <td>
-                            {% if item.day_type == 'Holiday' %}
-                            <span class="badge-holiday">🏖️ Holiday</span>
-                            {% else %}
-                            <span class="badge-working">📅 Working Day</span>
-                            {% endif %}
-                        </td>
-                        <td style="font-weight: 600;">
-                            {% if item.day_order %}
-                            <span style="color: #1e40af;">{{ item.day_order }} Order</span>
-                            {% else %}
-                            <span style="color: #64748b;">Standard</span>
-                            {% endif %}
-                        </td>
-                        <td>
-                            <strong style="color: #1e293b; display: block;">{{ item.title }}</strong>
-                            {% if item.description %}
-                            <span style="font-size: 0.78rem; color: #64748b;">{{ item.description }}</span>
-                            {% endif %}
-                        </td>
-                        <td style="text-align: right;">
-                            <form method="POST" action="{% url 'staffs:academic_calendar_console' %}" onsubmit="return confirm('Are you sure you want to remove this override?');" style="display: inline;">
-                                {% csrf_token %}
-                                <input type="hidden" name="action" value="delete_override">
-                                <input type="hidden" name="override_id" value="{{ item.id }}">
-                                <button type="submit" style="background: none; border: none; color: #ef4444; font-weight: 600; font-size: 0.82rem; cursor: pointer;">
-                                    <i class="ri-delete-bin-line"></i> Remove
-                                </button>
-                            </form>
-                        </td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-        </div>
-        {% else %}
-        <div style="text-align: center; padding: 32px 16px; color: #94a3b8;">
-            <i class="ri-calendar-line" style="font-size: 2rem; display: block; margin-bottom: 8px;"></i>
-            No academic calendar overrides configured yet. Use the form above to add holidays or working Saturdays.
-        </div>
-        {% endif %}
-    </div>
-
 </div>
 
 <script>
+function switchCalTab(panelId, btn) {
+    document.querySelectorAll('.ac-panel').forEach(p => p.classList.remove('active'));
+    document.querySelectorAll('.ac-tab-btn').forEach(b => b.classList.remove('active'));
+    document.getElementById(panelId).classList.add('active');
+    btn.classList.add('active');
+}
+
 function toggleDayOrderSelect() {
-    var dayType = document.getElementById('day_type').value;
-    var dayOrderGroup = document.getElementById('day_order_group');
-    if (dayType === 'WorkingDay') {
-        dayOrderGroup.style.display = 'block';
-    } else {
-        dayOrderGroup.style.display = 'none';
-    }
+    const dayType = document.getElementById('day_type').value;
+    document.getElementById('day_order_group').style.display = (dayType === 'WorkingDay') ? 'flex' : 'none';
+}
+
+function toggleQeOrder() {
+    const dt = document.getElementById('qe_day_type').value;
+    document.getElementById('qe_order_wrap').style.display = (dt === 'WorkingDay') ? 'flex' : 'none';
+}
+
+function openQuickEdit(id, dateLabel, dayType, dayOrder, title, desc) {
+    document.getElementById('qe_id').value = id;
+    document.getElementById('qe_date_label').textContent = dateLabel;
+    document.getElementById('qe_day_type').value = dayType;
+    document.getElementById('qe_day_order').value = dayOrder || '';
+    document.getElementById('qe_title').value = title || '';
+    document.getElementById('qe_desc').value = desc || '';
+    toggleQeOrder();
+    document.getElementById('quickEditModal').classList.add('open');
+}
+
+function closeQuickEdit() {
+    document.getElementById('quickEditModal').classList.remove('open');
 }
 </script>
 {% endblock %}
